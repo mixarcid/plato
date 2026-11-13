@@ -31,12 +31,12 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 
 **Compilation session**
 - [ ] A way to run a sequence of transformations on a function from tactics, ending with a named compiled definition and its certificate
-- [ ] Every stage can be saved as a definition and printed
+- [x] Every stage can be saved as a definition and printed
 
 **Transformations**
 - [x] `inline`, `let_intro`, `rewrite_by`
 - [x] `even_pow_of_norm`, `norm_sq_expand`, `pow_to_mul`
-- [ ] `vec_to_scalars`
+- [x] `vec_to_scalars`
 - [ ] `restrict_to_floats`, `Round64`, `real_to_float`, `const_exact`
 
 **Base and LLVM**

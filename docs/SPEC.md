@@ -147,20 +147,21 @@ What it does not give: any numerical statement about how close the result is. An
 
 ### The compilation session
 
-A compilation is a sequence of Lean commands, one per stage. Each stage is a definition, so it can be printed with `#print`.
+A compilation is a sequence of Lean commands, one per stage. Each stage is a definition, so it can be printed with `#print`, and Lean re-checks only the stages after an edit.
 
 ```lean
-plato_stage lj_pair_U.s1 := lj_pair_U by unfold lj_pair_U         -- exact: a conv tactic
-plato_stage lj_pair_U.s2 := lj_pair_U.s1 by simp only [even_pow_of_norm]
-plato_restrict lj_pair_U.s5 := lj_pair_U.s4 via enc                -- inputs become floats
-plato_approx lj_pair_U.s6 := lj_pair_U.s5 by round64               -- Round64 at every operation
+plato_start  lj_pair_U.s0 := lj_pair_U                              -- the spec
+plato_stage  lj_pair_U.s1 := lj_pair_U.s0 by unfold lj_pair_U       -- exact: a conv tactic
+plato_stage  lj_pair_U.s2 := lj_pair_U.s1 by simp only [even_pow_of_norm …]
+plato_restrict lj_pair_U.s5 := lj_pair_U.s4 via enc                 -- inputs become floats
+plato_approx lj_pair_U.s6 := lj_pair_U.s5 by round64                -- Round64 at every operation
 ```
 
-- **An exact stage** runs a [`conv`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Targeted-Rewriting-with--conv-/) tactic on the previous stage's body. `conv` already rewrites a term and builds the proof of `old = new`. Most transformations are therefore conv tactics or simp lemma sets, and the command defines `NAME := new` and `NAME.eq : PREV = NAME`.
-- **Every stage carries a cumulative certificate** `NAME.cert : Cert START NAME`, which is the previous stage's certificate joined with the new step. The first stage starts the chain at the spec.
-- **A restriction stage** changes the input type through an encoding `enc`. It defines `NAME := fun x => PREV (enc x)` and maps the whole certificate through `fun f => fun x => f (enc x)`. `Cert.map` does this, so a chain proven over the reals is reused unchanged over float inputs.
-- **An approximation stage** runs a driver that picks places and builds one `ApproxStep` per place. The variables in scope at a place (inputs and enclosing `let`s) become the step's `γ`. Then `ctx lhs` and `ctx rhs` reduce to the old and new terms by beta reduction, so `h_pre`, `h_post` and `ok` are all `rfl`, checked by the kernel.
-- **Stage bodies are unfolded automatically**: a stage works on the value of the previous stage, except for the spec itself, which must be unfolded by an explicit `inline`.
+- **Every stage carries a view and a certificate.** The view maps the stage's type back to the type of the starting function, and the certificate is `NAME.cert : Cert START (NAME.view NAME)`. For most stages the view is the identity. The float fold (stage 8c) changes the result type from ℝ to `F64`, and its view is `fun g x => (g x).toReal`.
+- **An exact stage** runs a [`conv`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Targeted-Rewriting-with--conv-/) tactic, which rewrites a term and proves `old = new`. The driver opens the stage's telescope of `fun` and `let` binders itself. It treats let-bound variables as plain variables, runs the tactic on each let value and on the body separately, and rebuilds the proof by congruence. Lemmas never see let values, so `simp` cannot undo `let_intro`.
+- **A restriction stage** changes the input type through an encoding `enc`. The starting function becomes `fun x => START (enc x)`, and `Cert.map` carries the whole certificate over unchanged. A chain proven over the reals is reused over float inputs.
+- **An approximation stage** runs a driver that picks places and builds one `ApproxStep` per place. The variables in scope at a place that the replaced expression uses become the step's `γ`. Then `ctx lhs` and `ctx rhs` reduce to the old and new terms by beta reduction, so `h_pre`, `h_post` and `ok` are all `rfl`, checked by the kernel.
+- **Stage constants** are added as noncomputable definitions with the previous stage's type. Their value is taken from the previous definition, never by unfolding a constant in a tactic. A result with leftover metavariables is an error.
 - **The final stage** is a Base term. The translator turns it into an LLVM program, and the compiled definition and its certificate are formed from it.
 
 Exact steps with preconditions (`∀ x, Pre x → f x = g x`) are added with the first transformation that needs one, in rung 2.

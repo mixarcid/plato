@@ -61,7 +61,7 @@ elab "let_intro" : conv => do
   let mut e ← instantiateMVars (← getLhs)
   let mut i := 0
   while true do
-    let some e' ← letIntroStep e (Name.mkSimple s!"x{i}") | break
+    let some e' ← letIntroStep e (Name.mkSimple s!"t{i}") | break
     e := e'
     i := i + 1
   changeLhs e

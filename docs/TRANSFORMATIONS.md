@@ -104,7 +104,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `restrict_to_floats` | specializes a real-valued function to inputs that are exactly representable, so its arguments become floats read as reals | exact | lemma | 1 |
+| [`restrict_to_floats`](../Plato/Session.lean) | specializes a real-valued function to inputs that are exactly representable, so its arguments become floats read as reals; the command `plato_restrict`, which carries the certificate through `Cert.map` | exact | driver | 1 |
 | `Round64`, `Round32` | wraps one real arithmetic result in rounding | approximation | lemma | 1 |
 | `real_to_float` | applies the rounding rule at every arithmetic operation, then folds each "round of a real operation on float values" into the float operation, which is equal by definition | exact, apart from the `Round` steps it inserts | driver | 1 |
 | `const_exact` | a literal such as `4` or `0` that is exactly representable becomes a float constant | exact | lemma | 1 |
@@ -115,7 +115,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `vec_to_scalars` | a small fixed-size vector argument, such as a point in ℝ^3, becomes separate scalar arguments | exact | lemma | 1 |
+| [`vec_to_scalars`](../examples/lj_pair_U.lean) | a small fixed-size vector argument, such as a point in ℝ^3, becomes separate scalar arguments: a restriction whose encoding builds the vector `!₂[x, y, z]`, then `simp` reads off its components | exact | lemma | 1 |
 | `fn_to_mem` | an input of type `Fin n → F64` (or a matrix, or a vector of 3D points) becomes reads from the memory buffer at a given offset | exact, given the buffer holds the data | driver | 2 |
 | `build_to_mem` | an output array defined by a function of the index becomes a loop of writes into a region of the buffer | exact, given the region is disjoint from what is still read | driver | 3 |
 | `update_in_place` | an array that is replaced by a new version of itself, with the old version not used again, is updated in the same region | exact, given the old version is dead | lemma | 4 |

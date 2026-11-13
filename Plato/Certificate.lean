@@ -69,6 +69,23 @@ theorem eq_of_uses_nil {a b : β} : (c : Cert a b) → c.uses = [] → a = b
     simp only [uses, List.append_eq_nil_iff] at h
     exact (eq_of_uses_nil c h.1).trans (eq_of_uses_nil d h.2)
 
+/-- Carries a chain through a function `Φ`: a chain from `a` to `b` gives one from `Φ a` to `Φ b`.
+Used when a stage changes the type, for example restricting the inputs to floats. -/
+def map {β' : Type} (Φ : β → β') : {a b : β} → Cert a b → Cert (Φ a) (Φ b)
+  | _, _, exact h => exact (congrArg Φ h)
+  | _, _, approx R place s => approx R place
+      { γ := s.γ, ctx := Φ ∘ s.ctx, lhs := s.lhs, rhs := s.rhs, ok := s.ok
+        h_pre := congrArg Φ s.h_pre
+        h_post := congrArg Φ s.h_post }
+  | _, _, trans c d => trans (c.map Φ) (d.map Φ)
+
+/-- Mapping a chain keeps its rule uses. -/
+theorem uses_map {β' : Type} (Φ : β → β') {a b : β} (c : Cert a b) : (c.map Φ).uses = c.uses := by
+  induction c with
+  | exact => rfl
+  | approx => rfl
+  | trans c d ihc ihd => simp [map, uses, ihc, ihd]
+
 /-- The trust report's rule section: each rule used, how many times, and the places. -/
 def report {a b : β} (c : Cert a b) : String :=
   let names := c.uses.map Prod.fst |>.dedup

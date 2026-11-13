@@ -15,4 +15,4 @@ name = "PlatoTests"
 [[lean_lib]]
 name = "Examples"
 srcDir = "examples"
-roots = ["lj"]
+roots = ["lj", "lj_pair_U"]
