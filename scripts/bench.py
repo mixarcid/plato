@@ -34,20 +34,24 @@ def gen_lj_u(path, n=2000, seed=2):
     eps = [r.uniform(0.5, 1.5) for _ in range(n * n)]
     write_f64s(path, [float(n)] + sig + eps + pos)
 
-# Each target: README label, input generator, Rust binary, Plato binary, repetitions.
+# Each target: README label, input generator, Rust driver, Plato result driver, repetitions.
+# The Rust driver times both implementations with one loop (`rust` or `plato` as its last
+# argument); the Plato result driver computes the results through the compiled Lean definition.
 TARGETS = [
-    ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 2000),
+    ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 4000),
     ("`lj_U`", gen_lj_u, "lj_u", "plato_lj_u", 20),
     ("forces", None, None, None, 0),
     ("trajectory", None, None, None, 0),
     ("fast CPU", None, None, None, 0),
     ("GPU", None, None, None, 0),
 ]
+RUNS = 5  # timings are the minimum over this many runs, alternating implementations
 
-def run(binary, inp, reps):
-    """Runs a driver; returns (result lines, ns per call)."""
-    p = subprocess.run([binary, inp, str(reps)], capture_output=True, text=True, check=True)
-    return p.stdout.split(), float(p.stderr.strip().splitlines()[-1])
+def run(cmd):
+    """Runs a driver; returns (result lines, ns per call or None)."""
+    p = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    err = p.stderr.strip().splitlines()
+    return p.stdout.split(), float(err[-1]) if err else None
 
 def fmt_time(ns):
     return "%.1f ns" % ns if ns < 1e4 else "%.2f ms" % (ns / 1e6)
@@ -62,14 +66,24 @@ def main():
         if gen:
             inp = os.path.join(INPUTS, rust_bin + ".bin")
             gen(inp)
-            out_r, row["rust_ns"] = run(os.path.join(RUST, rust_bin), inp, reps)
+            rb = os.path.join(RUST, rust_bin)
             pb = os.path.join(PLATO, plato_bin)
-            if os.path.exists(pb):
-                out_p, row["plato_ns"] = run(pb, inp, reps)
+            compiled = os.path.exists(pb)
+            rust_ns, plato_ns = [], []
+            for _ in range(RUNS):
+                out_r, t = run([rb, inp, str(reps), "rust"])
+                rust_ns.append(t)
+                if compiled:
+                    out_n, t = run([rb, inp, str(reps), "plato"])
+                    plato_ns.append(t)
+            row["rust_ns"] = min(rust_ns)
+            if compiled:
+                out_p, _ = run([pb, inp])
                 row["compiles"] = True
                 row["approximations"] = "Round64"
+                row["plato_ns"] = min(plato_ns)
                 row["ratio"] = row["plato_ns"] / row["rust_ns"]
-                row["agree"] = out_p == out_r
+                row["agree"] = out_p == out_r and out_n == out_r
         rows.append((label, row))
     run_name = os.environ.get("PLATO_RUN", time.strftime("%Y-%m-%d-%H%M"))
     os.makedirs(os.path.join(ROOT, "bench", "results"), exist_ok=True)

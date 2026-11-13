@@ -125,11 +125,11 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 
 ## Lowering to LLVM
 
-The translator from Base to LLVM, with one lemma per Base construct.
+The translator from Base to LLVM, `plato_lower`. For straight-line code the proof is `rfl`: the kernel runs the LLVM semantics on symbolic arguments. Branches and loops need one lemma per construct.
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `lower_op` | a `let` of a scalar operation becomes one LLVM instruction | exact | translator | 1 |
+| [`lower_op`](../Plato/LLVM/Lower.lean) | a float operation becomes one LLVM instruction, a `let` names its register, a constant is its bit pattern; the whole function is one block | exact | translator | 1 |
 | `lower_if` | a conditional becomes a branch and a merge point | exact | translator | 2 |
 | `lower_loop` | `Loop.rangeU64` becomes a loop head, body and exit, with the state carried in the head | exact | translator | 2 |
 | `lower_load_store` | a memory read or write becomes an address computation and a `load` or `store` | exact | translator | 2 |

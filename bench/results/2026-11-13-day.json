@@ -1,19 +1,19 @@
 [
   {
     "target": "lj_pair_U",
-    "compiles": false,
-    "approximations": null,
-    "plato_ns": null,
-    "rust_ns": 1.6420638427734375,
-    "ratio": null,
-    "agree": null
+    "compiles": true,
+    "approximations": "Round64",
+    "plato_ns": 2.2976419677734374,
+    "rust_ns": 2.3670936279296875,
+    "ratio": 0.970659521306306,
+    "agree": true
   },
   {
     "target": "lj_U",
     "compiles": false,
     "approximations": null,
     "plato_ns": null,
-    "rust_ns": 4303256.2,
+    "rust_ns": 4074091.7,
     "ratio": null,
     "agree": null
   },

@@ -39,3 +39,11 @@ plato_approx lj_pair_U.s7 := lj_pair_U.s6 by round64
 /-- `real_to_float` and `const_exact`: Float64 arithmetic throughout; the result is read as a real
 by the view. -/
 plato_fold lj_pair_U.s8 := lj_pair_U.s7
+
+/-- `lower_to_llvm`: one LLVM block; the stage calls it through the LLVM semantics. -/
+plato_lower lj_pair_U.s9 := lj_pair_U.s8 as "lj_pair_U"
+
+#plato_emit lj_pair_U.s9 "examples/llvm/lj_pair_U.ll"
+
+-- The native code runs `lj_pair_U.s9`.
+plato_native lj_pair_U.s9

@@ -21,10 +21,12 @@ scripts/bench.sh        # benchmark suite, updates the table below
 
 ## Benchmarks
 
+Each target runs on the same generated inputs in Plato and in Rust. Times are the minimum over five runs; both functions are timed as non-inlined calls from the same Rust loop. "Results agree" compares Plato's results, computed through the compiled Lean definition, with Rust's.
+
 | Target | Compiles | Approximations | Plato | Rust | Ratio | Results agree |
 |---|---|---|---|---|---|---|
-| `lj_pair_U` | no |  |  | 1.6 ns |  |  |
-| `lj_U` | no |  |  | 4.30 ms |  |  |
+| `lj_pair_U` | yes | Round64 | 2.3 ns | 2.4 ns | 0.97 | bit for bit |
+| `lj_U` | no |  |  | 4.07 ms |  |  |
 | forces | no |  |  |  |  |  |
 | trajectory | no |  |  |  |  |  |
 | fast CPU | no |  |  |  |  |  |

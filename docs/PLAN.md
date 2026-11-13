@@ -9,8 +9,8 @@ A box is checked when the item builds, has a test, and is committed.
 - [x] Lake project `Plato` with Mathlib pinned, on the toolchain that Mathlib version requires; `lake exe cache get` and `lake build` work from a clean checkout
 - [x] `lj.lean` moved to `examples/` and building
 - [x] Rust crate in `examples/rust/` with one binary per ladder target
-- [ ] `scripts/bench.sh`: runs every target, checks Plato's result against Rust's, writes `bench/results/<run>.json`, and rewrites the README table
-- [ ] README: overview, build instructions, and the benchmark table listing every ladder target, including those that do not compile
+- [x] `scripts/bench.sh`: runs every target, checks Plato's result against Rust's, writes `bench/results/<run>.json`, and rewrites the README table
+- [x] README: overview, build instructions, and the benchmark table listing every ladder target, including those that do not compile
 
 ## Rung 1: `lj_pair_U`
 
@@ -30,7 +30,7 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 - [ ] Trust report: rules used, counts, places, preconditions, axioms
 
 **Compilation session**
-- [ ] A way to run a sequence of transformations on a function from tactics, ending with a named compiled definition and its certificate
+- [x] A way to run a sequence of transformations on a function from tactics, ending with a named compiled definition and its certificate
 - [x] Every stage can be saved as a definition and printed
 
 **Transformations**
@@ -40,20 +40,20 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 - [x] `restrict_to_floats`, `Round64`, `real_to_float`, `const_exact`
 
 **Base and LLVM**
-- [ ] Base for straight-line scalar code: what counts as a Base term, and a check that reports the first construct that is not
-- [ ] LLVM data type for a function of scalar arguments with `fadd`, `fsub`, `fmul`, `fdiv`, `ret`
-- [ ] LLVM semantics for those instructions over `F64`
-- [ ] Printer from the data type to LLVM text
-- [ ] Translator with `lower_op`, producing the program and the proof
+- [x] Base for straight-line scalar code: what counts as a Base term, and a check that reports the first construct that is not
+- [x] LLVM data type for a function of scalar arguments with `fadd`, `fsub`, `fmul`, `fdiv`, `ret`
+- [x] LLVM semantics for those instructions over `F64`
+- [x] Printer from the data type to LLVM text
+- [x] Translator with `lower_op`, producing the program and the proof
 
 **Native code**
-- [ ] The printed LLVM is compiled with clang and LLVM's standard optimizations, without fast-math
-- [ ] `lj_pair_U_compiled` is a Lean definition through `LLVM.run`, bound to the native code with `implemented_by`, callable from Lean
+- [x] The printed LLVM is compiled with clang and LLVM's standard optimizations, without fast-math
+- [x] `lj_pair_U_compiled` (the stage `lj_pair_U.s9`) is a Lean definition through `LLVM.call`, bound to the native code with `implemented_by`, callable from Lean
 
 **Finish**
-- [ ] Rust baseline `lj_pair_u`; results agree bit for bit on a set of test inputs
-- [ ] Benchmark row in the README. A single scalar call is dominated by call overhead, so this row reports correctness and the generated instructions; the speed criterion for this code is applied in rung 2, where it runs inside the pair loop
-- [ ] `docs/TRACE_lj_pair_U.md` generated from the real stages
+- [x] Rust baseline `lj_pair_u`; results agree bit for bit on a set of test inputs
+- [x] Benchmark row in the README. Both functions are timed as non-inlined calls from the same Rust loop
+- [x] `docs/TRACE_lj_pair_U.md` generated from the real stages
 
 ## Rung 2: `lj_U`
 

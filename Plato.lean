@@ -6,5 +6,6 @@ import Plato.Session
 import Plato.Round
 import Plato.Fold
 import Plato.Report
+import Plato.LLVM.Lower
 
 /-! Plato: proven transformations from simple Lean functions to native code. This root module imports the library. -/

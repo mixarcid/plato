@@ -216,3 +216,9 @@ def F64.ofUInt64 (u : UInt64) : F64 := ⟨u.toBitVec⟩
 
 /-- The bits of an `F64` as a `UInt64`. -/
 def F64.toUInt64 (x : F64) : UInt64 := ⟨x.bits⟩
+
+/-- Lean's `Float` with the same bits; used only at the native boundary. -/
+def F64.toFloat (x : F64) : Float := Float.ofBits x.toUInt64
+
+/-- The `F64` with the bits of a Lean `Float`; used only at the native boundary. -/
+def F64.ofFloat (x : Float) : F64 := F64.ofUInt64 x.toBits
