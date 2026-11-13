@@ -24,3 +24,7 @@ example (a b : F64) : Flt.rnd 11 52 (a.toReal + b.toReal) = (a + b).toReal :=
 
 /-- Negation of the smallest subnormal flips only the sign bit. -/
 example : (-(F64.ofUInt64 1)).toUInt64 = 0x8000000000000001 := by decide
+
+/-- info: 4.000000 -/
+#guard_msgs in
+#eval F64.ofFloat 4.0

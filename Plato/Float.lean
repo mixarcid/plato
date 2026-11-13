@@ -222,3 +222,7 @@ def F64.toFloat (x : F64) : Float := Float.ofBits x.toUInt64
 
 /-- The `F64` with the bits of a Lean `Float`; used only at the native boundary. -/
 def F64.ofFloat (x : Float) : F64 := F64.ofUInt64 x.toBits
+
+/-- Shows an `F64` as the Lean `Float` with the same bits. -/
+instance : Repr F64 where
+  reprPrec x p := reprPrec x.toFloat p

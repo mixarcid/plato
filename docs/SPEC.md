@@ -64,13 +64,13 @@ Some steps cannot be equalities: real numbers become floats, and an exact ODE so
 ### The compiled artifact
 
 ```lean
-def f_compiled (x : A) : B := decode (LLVM.run p (encode x))   -- an ordinary Lean definition
--- certificate: f_compiled matches f, up to the approved approximations
-attribute [implemented_by f_native] f_compiled                 -- runs the native code
+plato_native lj_pair_U_compiled := lj_pair_U.s9   -- the last stage, from plato_lower
+#eval lj_pair_U_compiled σ ε x1 y1 z1 x2 y2 z2    -- runs native code, in the editor or an executable
 ```
 
-- `encode` and `decode` are Lean functions and are covered by the proofs.
-- `implemented_by` is used only to run the LLVM code. Lean does not check it, so "the native code computes `LLVM.run p`" is a trusted claim.
+- The compiled function is an ordinary Lean definition with the type of the last stage, so its certificate is that stage's: it matches the original function up to the approved approximations.
+- It is just-in-time compiled. On its first call, in the editor or in an executable, the printed LLVM is compiled by clang to a shared library, which is loaded and called. Clang is needed wherever compiled functions run.
+- `encode` and `decode` are Lean functions and are covered by the proofs. `implemented_by` makes the definition run the loaded code; Lean does not check it, so "the native code computes the LLVM semantics of the program" is a trusted claim.
 - A compiled IO program is exposed as an ordinary Lean `IO` action. Its guarantee is stated against the `World → World` model, with one trusted claim that the action changes the real file system the way the model says.
 
 ### The ladder
@@ -216,7 +216,13 @@ A float instruction's result is the model's operation, written `x + y` so it is 
 
 The printer names registers `%r<n>` and arguments `%a<n>`, and emits plain `fadd`/`fsub`/`fmul`/`fdiv`/`fneg` with no fast-math flags, which LLVM defines as IEEE round-to-nearest. Negation is `fneg`, never `fsub 0.0, x`, which differs on zero.
 
-**The native boundary.** A command writes the printed LLVM text of a compiled stage to a checked-in `.ll` file; clang compiles it with `-O3 -ffp-contract=off` (no fast-math, no flush-to-zero; the flags are `clangFlags` in `lakefile.lean`) to a static library that Lake links into executables. Without a `contract` flag LLVM never fuses a multiply and an add, so results match the model and the Rust baseline bit for bit. `F64` is not a scalar to Lean's foreign function interface, so the native function is declared over Lean's `Float` with `@[extern]`, and the compiled definition is bound with `implemented_by` to a wrapper that converts each `F64` to a `Float` and back through its bits. The trusted glue is this wrapper and the `@[extern]` declaration. Native code cannot run inside the Lean interpreter (`#eval`), only in executables.
+**The native boundary.** `plato_native NAME := STAGE` defines `NAME`, equal to `STAGE` by `rfl`, and binds it with `implemented_by` to a wrapper that calls native code:
+
+- **The runtime** is a small library, `PlatoRuntime`, that imports nothing but Lean core and is precompiled, so the editor can call its C functions. It compiles LLVM text with clang (`-O3 -ffp-contract=off -fno-slp-vectorize`: no fast-math, no flush-to-zero, no contraction, so results match the model bit for bit), caches the shared library by a hash of the text in `~/.cache/plato`, loads it with `dlopen`, and keeps a table from hash to function pointer, so later calls only look up the pointer.
+- **One calling convention.** Plato prints, next to the function, an entry point `void NAME_entry(const i64 *args, i64 *ret)` that reads each argument's bits from the array and writes the result's bits. One C function in the runtime calls any entry point, so the runtime does not grow with each signature. Rung 2 adds a memory buffer argument.
+- **The wrapper** passes each `F64` as its bits and reads the result's bits back into an `F64`.
+
+The trusted glue is the runtime (clang invocation, loading, the call), the entry point's argument unpacking, and the wrapper. Calling native code from Lean costs an allocation and an indirect call, which dominates a function as small as `lj_pair_U`; the benchmarks time the native code itself, called from the Rust driver's loop.
 
 ### Memory model and data layout
 
@@ -249,5 +255,5 @@ For a compiled function, the trust report lists:
 | The LLVM semantics matches real LLVM for the instructions used | always |
 | The printer from the LLVM data type to text, clang, LLVM's optimizer | always |
 | Hardware floats match the float model | float code |
-| The `implemented_by` binding and the foreign-call glue | always |
+| The `implemented_by` binding, the JIT runtime (clang invocation, loading, the call) and the entry point | always |
 | The OS behaves like the `World` model; nothing else touches the files | IO programs |
