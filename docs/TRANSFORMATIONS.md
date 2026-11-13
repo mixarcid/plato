@@ -2,7 +2,7 @@
 
 The transformations needed to compile the code in [lj.lean](../examples/lj.lean) to CPU code as fast as hand-written Rust, covering rungs 1 to 5 of [the ladder](SPEC.md#the-ladder). GPU and multithreading are not covered.
 
-Every entry is planned; none is proven yet. An entry's name becomes a link to its Lean declaration when it is proven.
+An entry's name is a link to its Lean declaration when it is proven; entries without a link are planned.
 
 A worked example using the rung 1 and 2 transformations is in [TRACE_lj_U.md](TRACE_lj_U.md).
 
@@ -33,10 +33,10 @@ Everything else in this document is proven.
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `inline` | replaces a call by the body of the called definition | exact | lemma | 1 |
-| `let_intro` | names a repeated subexpression so it is computed once | exact | lemma | 1 |
+| [`inline`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Targeted-Rewriting-with--conv-/) | replaces a call by the body of the called definition; the conv tactic `unfold` | exact | lemma | 1 |
+| [`let_intro`](../Plato/Structure.lean) | names the largest repeated subexpression so it is computed once, repeatedly; the proof is `rfl` | exact | driver | 1 |
 | `hoist_invariant` | moves a `let` that does not depend on the loop variable out of the loop | exact | lemma | 2 |
-| `rewrite_by` | replaces an expression by a given equal one, with the equality proven by a supplied tactic (`ring`, `field_simp`, …). The general escape hatch. | exact | lemma | 1 |
+| [`rewrite_by`](../Plato/Structure.lean) | replaces an expression by a given equal one, with the equality proven by a supplied tactic (`ring`, `field_simp`, …). The general escape hatch; Mathlib's conv tactic `equals`. | exact | lemma | 1 |
 | `instantiate_spec` | replaces a spec-only function by a given function that satisfies the same type, and re-checks everything that depends on it | exact | driver | 4 |
 
 ## Real-number algebra
@@ -45,9 +45,9 @@ All of these act on real-number expressions and must run before the float conver
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `even_pow_of_norm` | `(a / ‖v‖)^(2k)` becomes `(a^2 / ‖v‖^2)^k`, removing the square root | exact | lemma | 1 |
-| `norm_sq_expand` | `‖v‖^2` for a vector in ℝ^3 becomes the sum of squared components; `‖a - b‖^2` becomes `dx*dx + dy*dy + dz*dz` | exact | lemma | 1 |
-| `pow_to_mul` | a small constant power becomes multiplications, sharing intermediate results (`x^6` from `x^2`) | exact | driver | 1 |
+| [`even_pow_of_norm`](../Plato/Algebra.lean) | `(a / ‖v‖)^(2k)` becomes `(a^2 / ‖v‖^2)^k`, removing the square root | exact | lemma | 1 |
+| [`norm_sq_expand`](../Plato/Algebra.lean) | `‖v‖^2` for a vector in ℝ^3 becomes the sum of squared components; `‖a - b‖^2` becomes `dx*dx + dy*dy + dz*dz` | exact | lemma | 1 |
+| [`pow_to_mul`](../Plato/Algebra.lean) | a small constant power becomes multiplications: `x^2`, `x^3` directly, `x^(2k)` as `(x^k)^2`; `let_intro` then shares the repeated factors | exact | driver | 1 |
 | `div_to_mul_inv` | computes a reciprocal once and multiplies by it, where one value is divided into several times | exact | lemma | 3 |
 | `factor_common` | pulls a shared factor out of a group of expressions, for example the scalar part of the three force components | exact | lemma | 3 |
 

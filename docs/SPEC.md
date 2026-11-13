@@ -145,6 +145,26 @@ What it does not give: any numerical statement about how close the result is. An
 
 **A further rule, `Negligible δ`,** is proposed for cutoffs: a term proven to have absolute value at most `δ` may be replaced by 0.
 
+### The compilation session
+
+A compilation is a sequence of Lean commands, one per stage. Each stage is a definition, so it can be printed with `#print`.
+
+```lean
+plato_stage lj_pair_U.s1 := lj_pair_U by unfold lj_pair_U         -- exact: a conv tactic
+plato_stage lj_pair_U.s2 := lj_pair_U.s1 by simp only [even_pow_of_norm]
+plato_restrict lj_pair_U.s5 := lj_pair_U.s4 via enc                -- inputs become floats
+plato_approx lj_pair_U.s6 := lj_pair_U.s5 by round64               -- Round64 at every operation
+```
+
+- **An exact stage** runs a [`conv`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Targeted-Rewriting-with--conv-/) tactic on the previous stage's body. `conv` already rewrites a term and builds the proof of `old = new`. Most transformations are therefore conv tactics or simp lemma sets, and the command defines `NAME := new` and `NAME.eq : PREV = NAME`.
+- **Every stage carries a cumulative certificate** `NAME.cert : Cert START NAME`, which is the previous stage's certificate joined with the new step. The first stage starts the chain at the spec.
+- **A restriction stage** changes the input type through an encoding `enc`. It defines `NAME := fun x => PREV (enc x)` and maps the whole certificate through `fun f => fun x => f (enc x)`. `Cert.map` does this, so a chain proven over the reals is reused unchanged over float inputs.
+- **An approximation stage** runs a driver that picks places and builds one `ApproxStep` per place. The variables in scope at a place (inputs and enclosing `let`s) become the step's `γ`. Then `ctx lhs` and `ctx rhs` reduce to the old and new terms by beta reduction, so `h_pre`, `h_post` and `ok` are all `rfl`, checked by the kernel.
+- **Stage bodies are unfolded automatically**: a stage works on the value of the previous stage, except for the spec itself, which must be unfolded by an explicit `inline`.
+- **The final stage** is a Base term. The translator turns it into an LLVM program, and the compiled definition and its certificate are formed from it.
+
+Exact steps with preconditions (`∀ x, Pre x → f x = g x`) are added with the first transformation that needs one, in rung 2.
+
 ### The float model
 
 One generic format, `Flt e m`, a structure holding a bit vector of `1 + e + m` bits: sign, `e` exponent bits, `m` mantissa bits. `F64 := Flt 11 52` and `F32 := Flt 8 23`. It is a structure, not a bit vector, so `+` on floats is never integer addition. `F64.ofUInt64` and `F64.toUInt64` convert to the `UInt64` used by memory and by Lean's `Float.toBits`. Defined in [Plato/Float.lean](../Plato/Float.lean).

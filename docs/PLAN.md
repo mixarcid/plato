@@ -34,8 +34,8 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 - [ ] Every stage can be saved as a definition and printed
 
 **Transformations**
-- [ ] `inline`, `let_intro`, `rewrite_by`
-- [ ] `even_pow_of_norm`, `norm_sq_expand`, `pow_to_mul`
+- [x] `inline`, `let_intro`, `rewrite_by`
+- [x] `even_pow_of_norm`, `norm_sq_expand`, `pow_to_mul`
 - [ ] `vec_to_scalars`
 - [ ] `restrict_to_floats`, `Round64`, `real_to_float`, `const_exact`
 
