@@ -91,6 +91,16 @@ def certStart (prev : Name) : MetaM Expr := do
   let some start := ty.getAppArgs[1]? | throwError "plato: {prev}.cert is not a certificate"
   return start
 
+/-- Finishes a stage `NAME` that keeps the type of `PREV`, given a local chain `Cert PREV NAME`:
+adds `NAME.view` (the previous view) and `NAME.cert`, the previous certificate joined with the
+chain mapped through the view. -/
+def addStageChain (name prev : Name) (chain : Expr) : MetaM Unit := do
+  let prevView := mkConst (prev ++ `view)
+  addStageDef (name ++ `view) (← inferType prevView) prevView
+  let certTy ← mkAppM ``Cert #[← certStart prev, mkApp (mkConst (name ++ `view)) (mkConst name)]
+  let cert ← mkAppM ``Cert.trans #[mkConst (prev ++ `cert), ← mkAppM ``Cert.map #[prevView, chain]]
+  addStageDef (name ++ `cert) certTy (← mkExpectedTypeHint cert certTy)
+
 /-- `plato_start NAME := f` starts a compilation at `f`. `NAME` is `f` eta-expanded, its view
 is the identity, and its certificate is the empty chain. -/
 syntax (name := platoStart) (docComment)? "plato_start " ident " := " term : command
@@ -139,13 +149,7 @@ def elabPlatoStage : CommandElab := fun stx => do
     addStageDoc name stx[0]
     let eqTy ← mkEq (mkConst prev) (mkConst name)
     addStageThm (name ++ `eq) eqTy (← mkExpectedTypeHint pf eqTy)
-    let prevView := mkConst (prev ++ `view)
-    addStageDef (name ++ `view) (← inferType prevView) prevView
-    let start ← certStart prev
-    let certTy ← mkAppM ``Cert #[start, mkApp (mkConst (name ++ `view)) (mkConst name)]
-    let step ← mkAppM ``Cert.exact #[← mkCongrArg prevView (mkConst (name ++ `eq))]
-    let cert ← mkAppM ``Cert.trans #[mkConst (prev ++ `cert), step]
-    addStageDef (name ++ `cert) certTy (← mkExpectedTypeHint cert certTy)
+    addStageChain name prev (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
 
 @[command_elab platoRestrict]
 def elabPlatoRestrict : CommandElab := fun stx => do

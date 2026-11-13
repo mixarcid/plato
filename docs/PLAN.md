@@ -37,7 +37,7 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 - [x] `inline`, `let_intro`, `rewrite_by`
 - [x] `even_pow_of_norm`, `norm_sq_expand`, `pow_to_mul`
 - [x] `vec_to_scalars`
-- [ ] `restrict_to_floats`, `Round64`, `real_to_float`, `const_exact`
+- [x] `restrict_to_floats`, `Round64`, `real_to_float`, `const_exact`
 
 **Base and LLVM**
 - [ ] Base for straight-line scalar code: what counts as a Base term, and a check that reports the first construct that is not

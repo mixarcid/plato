@@ -183,6 +183,32 @@ theorem toReal_mul (a b : Flt e m) : (a * b).toReal = rnd e m (a.toReal * b.toRe
 theorem toReal_div (a b : Flt e m) : (a / b).toReal = rnd e m (a.toReal / b.toReal) :=
   toReal_signZero _ _ _
 
+/-- Folding: a rounded real sum of two floats is their float sum. -/
+theorem rnd_add_toReal (a b : Flt e m) : rnd e m (a.toReal + b.toReal) = (a + b).toReal :=
+  (toReal_add a b).symm
+
+/-- Folding: a rounded real difference of two floats is their float difference. -/
+theorem rnd_sub_toReal (a b : Flt e m) : rnd e m (a.toReal - b.toReal) = (a - b).toReal :=
+  (toReal_sub a b).symm
+
+/-- Folding: a rounded real product of two floats is their float product. -/
+theorem rnd_mul_toReal (a b : Flt e m) : rnd e m (a.toReal * b.toReal) = (a * b).toReal :=
+  (toReal_mul a b).symm
+
+/-- Folding: a rounded real quotient of two floats is their float quotient. -/
+theorem rnd_div_toReal (a b : Flt e m) : rnd e m (a.toReal / b.toReal) = (a / b).toReal :=
+  (toReal_div a b).symm
+
+/-- The value of a pattern that decodes to a positive sign, significand `n * 2^k` and exponent
+`-k` is the natural number `n`. The side conditions are decidable, so `const_exact` proves
+them by `decide`. -/
+theorem toReal_eq_nat {x : Flt e m} {M n k : ℕ} {E : ℤ} (h : x.decode = some (false, M, E))
+    (hE : E = -(k : ℤ)) (hM : M = n * 2 ^ k) : x.toReal = n := by
+  rw [toReal_of_decode h, hE, hM]
+  simp only [Bool.false_eq_true, ite_false, one_mul, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat,
+    zpow_neg, zpow_natCast]
+  field_simp
+
 end Flt
 
 /-- An `F64` from its bits as a `UInt64`, the form used by memory and by Lean's `Float.toBits`. -/

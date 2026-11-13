@@ -32,3 +32,10 @@ plato_restrict lj_pair_U.s5 := lj_pair_U.s4 via fun (σ ε x1 y1 z1 x2 y2 z2 : F
 plato_stage lj_pair_U.s6 := lj_pair_U.s5 by
   simp only [WithLp.ofLp_toLp, Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val_two,
     Matrix.head_cons, Matrix.tail_cons]
+
+/-- `Round64` at each of the 16 arithmetic operations: the only approximation. -/
+plato_approx lj_pair_U.s7 := lj_pair_U.s6 by round64
+
+/-- `real_to_float` and `const_exact`: Float64 arithmetic throughout; the result is read as a real
+by the view. -/
+plato_fold lj_pair_U.s8 := lj_pair_U.s7
