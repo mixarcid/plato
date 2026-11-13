@@ -407,7 +407,7 @@ This text is printed from the LLVM data type that the proof is about. It is then
 
 ## The result
 
-The wrapper is an ordinary Lean definition, run through `implemented_by`:
+The wrapper is an ordinary Lean definition, run through `implemented_by` with the JIT-compiled code:
 
 ```lean
 def lj_U_compiled (N : ℕ) (σ ε : F64Array (N * N)) (pos : F64Array (3 * N)) : F64 :=

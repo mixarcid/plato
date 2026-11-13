@@ -3,9 +3,9 @@
     "target": "lj_pair_U",
     "compiles": true,
     "approximations": "Round64",
-    "plato_ns": 2.2976419677734374,
-    "rust_ns": 2.3670936279296875,
-    "ratio": 0.970659521306306,
+    "plato_ns": 2.237598388671875,
+    "rust_ns": 2.2980374755859376,
+    "ratio": 0.9736996948238834,
     "agree": true
   },
   {
@@ -13,7 +13,7 @@
     "compiles": false,
     "approximations": null,
     "plato_ns": null,
-    "rust_ns": 4074091.7,
+    "rust_ns": 4120979.6,
     "ratio": null,
     "agree": null
   },

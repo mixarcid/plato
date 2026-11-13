@@ -35,8 +35,9 @@ def gen_lj_u(path, n=2000, seed=2):
     write_f64s(path, [float(n)] + sig + eps + pos)
 
 # Each target: README label, input generator, Rust driver, Plato result driver, repetitions.
-# The Rust driver times both implementations with one loop (`rust` or `plato` as its last
-# argument); the Plato result driver computes the results through the compiled Lean definition.
+# The Plato result driver computes the results through the compiled Lean function and prints the
+# path of its JIT-compiled library; the Rust driver times both implementations with one loop
+# (`rust`, or `plato <lib>`).
 TARGETS = [
     ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 4000),
     ("`lj_U`", gen_lj_u, "lj_u", "plato_lj_u", 20),
@@ -69,16 +70,18 @@ def main():
             rb = os.path.join(RUST, rust_bin)
             pb = os.path.join(PLATO, plato_bin)
             compiled = os.path.exists(pb)
+            if compiled:
+                p = subprocess.run([pb, inp], capture_output=True, text=True, check=True)
+                out_p, lib = p.stdout.split(), p.stderr.strip().splitlines()[-1]
             rust_ns, plato_ns = [], []
             for _ in range(RUNS):
                 out_r, t = run([rb, inp, str(reps), "rust"])
                 rust_ns.append(t)
                 if compiled:
-                    out_n, t = run([rb, inp, str(reps), "plato"])
+                    out_n, t = run([rb, inp, str(reps), "plato", lib])
                     plato_ns.append(t)
             row["rust_ns"] = min(rust_ns)
             if compiled:
-                out_p, _ = run([pb, inp])
                 row["compiles"] = True
                 row["approximations"] = "Round64"
                 row["plato_ns"] = min(plato_ns)

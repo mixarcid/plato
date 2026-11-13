@@ -1,7 +1,7 @@
 import Lake
 open Lake DSL System
 
-/-! The Lake package: the library, tests, examples, and the native code of compiled examples. -/
+/-! The Lake package: the library, the JIT runtime, tests, examples and benchmark drivers. -/
 
 package plato
 
@@ -15,25 +15,20 @@ require mathlib from git "https://github.com/leanprover-community/mathlib4" @ "v
   srcDir := "examples"
   roots := #[`lj, `lj_pair_U]
 
-/-- Flags for the system clang: no fast-math and no floating-point contraction, so the native code
-computes the float model's operations. SLP vectorization is off because, on scalar code, it adds
-shuffles that the Rust baselines' LLVM does not. -/
-def clangFlags : Array String :=
-  #["-c", "-O3", "-ffp-contract=off", "-fno-slp-vectorize", "-fPIC", "-Wno-override-module"]
+/-- The C half of the JIT runtime. -/
+target platoRuntime.o pkg : FilePath := do
+  let src ← inputTextFile (pkg.dir / "PlatoRuntime" / "runtime.c")
+  buildO (pkg.buildDir / "runtime" / "runtime.o") src
+    #["-I", (← getLeanIncludeDir).toString, "-fPIC"]
 
-/-- The LLVM files printed by `#plato_emit`, compiled with `clangFlags` into one static library. -/
-extern_lib platoNative pkg := do
-  let dir := pkg.dir / "examples" / "llvm"
-  let lls := (← dir.readDir).filter (·.path.extension == some "ll")
-  let objs ← lls.mapM fun ent => do
-    let src ← inputTextFile ent.path
-    let obj := pkg.buildDir / "llvm" / (ent.path.withExtension "o").fileName.get!
-    buildFileAfterDep obj src (extraDepTrace := return .ofHash (pureHash clangFlags)) fun srcFile => do
-      IO.FS.createDirAll (pkg.buildDir / "llvm")
-      proc {
-        cmd := "clang"
-        args := clangFlags ++ #[srcFile.toString, "-o", obj.toString] }
-  buildStaticLib (pkg.staticLibDir / nameToStaticLib "platoNative") objs
+/-- The runtime's C functions, linked into executables and loaded by the editor. -/
+extern_lib platoRuntimeC pkg := do
+  buildStaticLib (pkg.staticLibDir / nameToStaticLib "platoRuntimeC") #[← platoRuntime.o.fetch]
+
+/-- The JIT runtime. Precompiled, so the editor's interpreter can call its C functions; it imports
+only Lean core, so precompiling it does not involve Mathlib. -/
+lean_lib PlatoRuntime where
+  precompileModules := true
 
 /-- Benchmark driver for `lj_pair_U`, run by `scripts/bench.sh`. -/
 @[default_target] lean_exe plato_lj_pair_u where

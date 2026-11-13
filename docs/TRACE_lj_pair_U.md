@@ -16,8 +16,9 @@
 | s7 | `Round64`, 16 places | **approximation** |
 | s8 | `real_to_float`, `const_exact` | exact |
 | s9 | `lower_op`: one LLVM block | exact |
+| `lj_pair_U_compiled` | `plato_native`: runs JIT-compiled native code | exact (`rfl`) |
 
-The one approximation is `Round64`. Stages s0 to s4 work over the reals, where every rewrite is exact. `lj_pair_U.s9.cert` chains every step from s0; `#plato_report lj_pair_U.s9` lists the 16 `Round64` places and the axioms `propext`, `Classical.choice`, `Quot.sound`.
+The one approximation is `Round64`. Stages s0 to s4 work over the reals, where every rewrite is exact. `lj_pair_U_compiled.cert` chains every step from s0; `#plato_report lj_pair_U_compiled` lists the 16 `Round64` places and the axioms `propext`, `Classical.choice`, `Quot.sound`.
 
 ## The real stages
 
@@ -105,7 +106,7 @@ fun σ ε x1 y1 z1 x2 y2 z2 =>
       1)
 ```
 
-The printed program, [lj_pair_U.ll](../examples/llvm/lj_pair_U.ll):
+The printed program, `#eval IO.print lj_pair_U.s9.llvm.print`:
 
 ```llvm
 define double @lj_pair_U(double %a0, double %a1, double %a2, double %a3, double %a4, double %a5, double %a6, double %a7) {
@@ -130,4 +131,13 @@ bb0:
 }
 ```
 
-`plato_native lj_pair_U.s9` binds `lj_pair_U.s9` to this code, compiled by clang, with `implemented_by`. It performs the same float operations in the same order as the Rust baseline [lj_pair_u](../examples/rust/src/lib.rs), and the results agree bit for bit.
+## The compiled function
+
+```lean
+plato_native lj_pair_U_compiled := lj_pair_U.s9
+
+#eval lj_pair_U_compiled (.ofFloat 1) (.ofFloat 1) (.ofFloat 0) (.ofFloat 0) (.ofFloat 0)
+  (.ofFloat 1.1) (.ofFloat 0.2) (.ofFloat (-0.3))   -- -0.971513
+```
+
+`lj_pair_U_compiled` equals `lj_pair_U.s9` by `rfl` and runs, through `implemented_by`, the program above plus an entry point that reads the arguments' bits from an array (`lj_pair_U_compiled.llvmText`), JIT-compiled by clang on first call. It performs the same float operations in the same order as the Rust baseline [lj_pair_u](../examples/rust/src/lib.rs), and the results agree bit for bit.

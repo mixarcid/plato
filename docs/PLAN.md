@@ -47,8 +47,8 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 - [x] Translator with `lower_op`, producing the program and the proof
 
 **Native code**
-- [x] The printed LLVM is compiled with clang and LLVM's standard optimizations, without fast-math
-- [x] `lj_pair_U_compiled` (the stage `lj_pair_U.s9`) is a Lean definition through `LLVM.call`, bound to the native code with `implemented_by`, callable from Lean
+- [x] The printed LLVM is JIT-compiled with clang and LLVM's standard optimizations, without fast-math, through the precompiled runtime `PlatoRuntime`
+- [x] `lj_pair_U_compiled` (`plato_native`) equals the stage `lj_pair_U.s9` by `rfl`, runs the native code through `implemented_by`, and is callable with `#eval` in the editor and in executables
 
 **Finish**
 - [x] Rust baseline `lj_pair_u`; results agree bit for bit on a set of test inputs

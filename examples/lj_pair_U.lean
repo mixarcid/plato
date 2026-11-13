@@ -43,7 +43,10 @@ plato_fold lj_pair_U.s8 := lj_pair_U.s7
 /-- `lower_to_llvm`: one LLVM block; the stage calls it through the LLVM semantics. -/
 plato_lower lj_pair_U.s9 := lj_pair_U.s8 as "lj_pair_U"
 
-#plato_emit lj_pair_U.s9 "examples/llvm/lj_pair_U.ll"
+/-- `lj_pair_U`, compiled: equal to `lj_pair_U.s9`, and runs JIT-compiled native code. -/
+plato_native lj_pair_U_compiled := lj_pair_U.s9
 
--- The native code runs `lj_pair_U.s9`.
-plato_native lj_pair_U.s9
+/-- info: -0.971513 -/
+#guard_msgs in
+#eval lj_pair_U_compiled (.ofFloat 1) (.ofFloat 1) (.ofFloat 0) (.ofFloat 0) (.ofFloat 0)
+  (.ofFloat 1.1) (.ofFloat 0.2) (.ofFloat (-0.3))

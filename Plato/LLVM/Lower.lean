@@ -1,13 +1,15 @@
 import Plato.Session
 import Plato.LLVM.Semantics
 import Plato.LLVM.Print
+import PlatoRuntime
 
 /-!
 The translator from Base to LLVM, `plato_lower NAME := PREV as "symbol"`, for straight-line
 Base terms over Float64: a function of `F64` arguments whose body is `let`s of float operations,
 constants and variables. The result is one block. The stage `NAME` calls the LLVM program
 through the semantics, and `NAME.eq : PREV = NAME` is checked by the kernel running the
-interpreter on symbolic arguments. Also `#plato_emit`, which writes the LLVM text to a file.
+interpreter on symbolic arguments. Also `plato_native`, which makes a lowered stage callable
+through the JIT runtime.
 -/
 
 namespace Plato.LLVM
@@ -87,7 +89,7 @@ def elabPlatoLower : CommandElab := fun stx => do
   liftTermElabM do
     let info ← getConstInfoDefn prev
     let func ← lowerFunc sym info.value
-    -- Compiled, so `#plato_emit` can evaluate it.
+    -- Compiled, so `plato_native` can evaluate it.
     addAndCompile <| .defnDecl {
       name := name ++ `llvm, levelParams := [], type := mkConst ``Func, value := toExpr func
       hints := .abbrev, safety := .safe }
@@ -103,36 +105,38 @@ def elabPlatoLower : CommandElab := fun stx => do
     addStageThm (name ++ `eq) eqTy (← mkExpectedTypeHint (← mkEqRefl (mkConst prev)) eqTy)
     addStageChain name prev (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
 
-/-- `#plato_emit NAME "path"` writes the LLVM text of `NAME.llvm` to `path`, relative to the
-package root, if it differs from what is there. -/
-elab "#plato_emit " n:ident path:str : command => liftTermElabM do
-  let f ← unsafe evalExpr Func (mkConst ``Func) (mkConst (n.getId ++ `llvm))
-  let text := f.print
-  let p : System.FilePath := path.getString
-  if ← p.pathExists then
-    if (← IO.FS.readFile p) == text then return
-  if let some d := p.parent then IO.FS.createDirAll d
-  IO.FS.writeFile p text
-
-/-- `plato_native NAME` binds the stage `NAME` from `plato_lower` to its native code: it declares
-`NAME.native` over Lean's `Float` with `@[extern]`, the wrapper `NAME.run` that converts through
-bits, and makes `NAME` run as `NAME.run`. The code must be linked into the executable. Trusted:
+/-- `plato_native NAME := STAGE` makes the stage `STAGE` from `plato_lower` callable: `NAME` equals
+`STAGE` (`NAME.eq`, by `rfl`) and carries its certificate, and runs as `NAME.run`, which calls the
+JIT-compiled LLVM program through the runtime. `NAME.llvmText` is the compiled module. Trusted:
 see "The native boundary" in `docs/SPEC.md`. -/
-elab "plato_native " n:ident : command => do
-  let name := n.getId
-  let f ← liftTermElabM do unsafe evalExpr Func (mkConst ``Func) (mkConst (name ++ `llvm))
-  let native := mkIdent (name ++ `native)
-  let run := mkIdent (name ++ `run)
+syntax (name := platoNative) (docComment)? "plato_native " ident " := " ident : command
+
+@[command_elab platoNative]
+def elabPlatoNative : CommandElab := fun stx => do
+  let name := stx[2].getId
+  let stage : Ident := ⟨stx[4]⟩
+  let f ← liftTermElabM do unsafe evalExpr Func (mkConst ``Func) (mkConst (stage.getId ++ `llvm))
+  let text := f.printModule
+  let n := mkIdent name
   let xs := (List.range f.params.length).toArray.map fun i => mkIdent (.mkSimple s!"x{i}")
-  -- Binders, not an arrow type: instance search for `Inhabited` gives up on long arrows.
-  let floatBinders ← xs.mapM fun x => `(Lean.Parser.Term.bracketedBinderF| ($x : Float))
-  let sym := Syntax.mkStrLit f.name
-  elabCommand (← `(/-- The native code, compiled from the printed LLVM. -/
-    @[extern $sym:str] opaque $native $floatBinders* : Float))
   let binders ← xs.mapM fun x => `(Lean.Parser.Term.funBinder| $x:ident)
-  let args ← xs.mapM fun x => `(F64.toFloat $x)
-  elabCommand (← `(/-- Runs the native code, converting each value through its bits. -/
-    def $run : type_of% $n := fun $binders* => F64.ofFloat ($native $args*)))
-  elabCommand (← `(attribute [implemented_by $run] $n))
+  let mut args ← `(FloatArray.emptyWithCapacity $(quote f.params.length))
+  for x in xs do args ← `(($args).push (Float.ofBits (F64.toUInt64 $x)))
+  let textId := mkIdent (name ++ `llvmText)
+  let keyId := mkIdent (name ++ `key)
+  elabCommand (← `(/-- The LLVM module the JIT runtime compiles. -/
+    def $textId : String := $(quote text)))
+  elabCommand (← `(/-- The runtime's cache key of the module. -/
+    def $keyId : UInt64 := UInt64.ofNat $(quote (Plato.Runtime.key text).toNat)))
+  elabCommand (← `(/-- Calls the JIT-compiled code, passing each value as its bits. -/
+    def $(mkIdent (name ++ `run)) : type_of% $stage := fun $binders* =>
+      F64.ofUInt64 (Plato.Runtime.call
+        (Plato.Runtime.entryPure $keyId $textId $(quote f.entryName)) $args)))
+  elabCommand (← `(@[implemented_by $(mkIdent (name ++ `run))] noncomputable def $n : type_of% $stage := $stage))
+  liftTermElabM do
+    addStageDoc name stx[0]
+    let eqTy ← mkEq (mkConst stage.getId) (mkConst name)
+    addStageThm (name ++ `eq) eqTy (← mkExpectedTypeHint (← mkEqRefl (mkConst stage.getId)) eqTy)
+    addStageChain name stage.getId (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
 
 end Plato.LLVM

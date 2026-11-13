@@ -47,4 +47,20 @@ def Func.print (f : Func) : String :=
     s!"bb{i}:\n" ++ String.join insts ++ s!"  {b.term.print}\n"
   s!"define {f.retTy.print} @{f.name}({params}) \{\n" ++ "\n".intercalate blocks ++ "}\n"
 
+/-- The name of a function's entry point. -/
+def Func.entryName (f : Func) : String := f.name ++ "_entry"
+
+/-- The entry point `void NAME_entry(ptr %args, ptr %ret)`, the one calling convention of Plato's
+JIT runtime: it reads each argument's bits from `args`, calls the function, and writes the
+result's bits to `ret`. -/
+def Func.printEntry (f : Func) : String :=
+  let loads := String.join <| f.params.zipIdx.map fun (t, i) =>
+    s!"  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load {t.print}, ptr %p{i}\n"
+  let args := ", ".intercalate <| f.params.zipIdx.map fun (t, i) => s!"{t.print} %a{i}"
+  s!"define void @{f.entryName}(ptr %args, ptr %ret) \{\n" ++ loads ++
+    s!"  %r = call {f.retTy.print} @{f.name}({args})\n  store {f.retTy.print} %r, ptr %ret\n  ret void\n}\n"
+
+/-- The module compiled by the JIT runtime: the function and its entry point. -/
+def Func.printModule (f : Func) : String := f.print ++ "\n" ++ f.printEntry
+
 end Plato.LLVM
