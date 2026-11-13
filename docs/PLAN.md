@@ -19,8 +19,8 @@ Target: `lj_pair_U σ ε p1 p2` compiled to a native function of eight Float64 a
 This rung has no loops and no memory. Its purpose is to make every layer of the design exist in its thinnest form.
 
 **Float model**
-- [ ] `F64`: stored as 64 bits, with `toReal`, `ofReal` (round to nearest), and `add`, `sub`, `mul`, `div` defined as the real operation followed by rounding
-- [ ] The lemmas `real_to_float` needs: `(a + b).toReal = rnd (a.toReal + b.toReal)` and the same for the other operations; exact constants
+- [x] `F64`: stored as 64 bits, with `toReal`, `ofReal` (round to nearest), and `add`, `sub`, `mul`, `div` defined as the real operation followed by rounding
+- [x] The lemmas `real_to_float` needs: `(a + b).toReal = rnd (a.toReal + b.toReal)` and the same for the other operations; exact constants
 - [ ] `F32` in the same way, with `Round32`
 
 **Certificate**

@@ -1,0 +1,192 @@
+import Mathlib
+
+/-!
+The float model: IEEE-754 binary formats as bit patterns, read as reals.
+
+`Flt e m` is a pattern of `1 + e + m` bits. Each arithmetic operation is the real operation
+followed by rounding to a nearest finite pattern, ties to even, with IEEE's rule for the sign
+of a zero result. See the float model in `docs/SPEC.md`.
+-/
+
+/-- A floating-point bit pattern with `e` exponent bits and `m` mantissa bits, plus a sign bit. -/
+structure Flt (e m : ℕ) where
+  /-- The raw bits: mantissa in the low `m` bits, then the exponent, then the sign. -/
+  bits : BitVec (1 + e + m)
+  deriving DecidableEq
+
+/-- IEEE-754 binary64. -/
+abbrev F64 := Flt 11 52
+
+/-- IEEE-754 binary32. -/
+abbrev F32 := Flt 8 23
+
+namespace Flt
+
+variable {e m : ℕ}
+
+instance : Fintype (Flt e m) :=
+  Fintype.ofEquiv (BitVec (1 + e + m)) ⟨Flt.mk, Flt.bits, fun _ => rfl, fun _ => rfl⟩
+
+/-- The mantissa field, without the hidden bit. -/
+def mant (x : Flt e m) : ℕ := (x.bits.extractLsb' 0 m).toNat
+
+/-- The biased exponent field. -/
+def expo (x : Flt e m) : ℕ := (x.bits.extractLsb' m e).toNat
+
+/-- The sign bit; `true` means negative. -/
+def sign (x : Flt e m) : Bool := x.bits.getLsbD (e + m)
+
+/-- The exponent bias, `2^(e-1) - 1`. -/
+def bias (e : ℕ) : ℤ := 2 ^ (e - 1) - 1
+
+/-- A pattern is finite when its exponent field is not all ones, i.e. it is not an infinity or NaN. -/
+def IsFinite (x : Flt e m) : Prop := x.expo ≠ 2 ^ e - 1
+
+instance (x : Flt e m) : Decidable x.IsFinite := inferInstanceAs (Decidable (_ ≠ _))
+
+/-- A finite pattern as (sign, integer significand `M`, exponent `E`), with value `±M * 2^E`.
+A zero exponent field is subnormal: no hidden bit, and the exponent of field value 1.
+Computable, so the value of a concrete pattern is found by `decide`. -/
+def decode (x : Flt e m) : Option (Bool × ℕ × ℤ) :=
+  if x.expo = 2 ^ e - 1 then none
+  else if x.expo = 0 then some (x.sign, x.mant, 1 - bias e - m)
+  else some (x.sign, x.mant + 2 ^ m, x.expo - bias e - m)
+
+/-- The real value of a pattern. Infinities and NaN read as 0. -/
+noncomputable def toReal (x : Flt e m) : ℝ :=
+  match x.decode with
+  | none => 0
+  | some (s, M, E) => (if s then -1 else 1) * M * (2 : ℝ) ^ E
+
+/-- The value of a pattern whose decoding is known. -/
+theorem toReal_of_decode {x : Flt e m} {s : Bool} {M : ℕ} {E : ℤ} (h : x.decode = some (s, M, E)) :
+    x.toReal = (if s then -1 else 1) * M * (2 : ℝ) ^ E := by
+  simp [toReal, h]
+
+/-- The finite patterns. -/
+def finites : Finset (Flt e m) := Finset.univ.filter IsFinite
+
+/-- The order in which `ofReal r` prefers patterns: nearest to `r` first, then an even mantissa,
+then a positive sign. -/
+noncomputable def roundKey (r : ℝ) (x : Flt e m) : ℝ ×ₗ Bool ×ₗ Bool :=
+  toLex (|x.toReal - r|, toLex (decide (x.mant % 2 = 1), x.sign))
+
+/-- `r` rounded to the format: the finite pattern that minimizes `roundKey r`. This is
+round-to-nearest, ties to even, with a zero rounded to +0. Above the largest finite value it
+gives that value, not infinity. A format with no finite patterns maps everything to bits 0. -/
+noncomputable def ofReal (r : ℝ) : Flt e m :=
+  if h : (finites : Finset (Flt e m)).Nonempty then
+    Classical.choose (Finset.exists_min_image finites (roundKey r) h)
+  else ⟨0⟩
+
+/-- `r` rounded to the format and read back as a real. -/
+noncomputable def rnd (e m : ℕ) (r : ℝ) : ℝ := (ofReal r : Flt e m).toReal
+
+/-- The zero pattern with sign `s`. -/
+def zero (s : Bool) : Flt e m := ⟨if s then BitVec.twoPow _ (e + m) else 0⟩
+
+/-- IEEE's sign rule for a zero result: if the rounded value `z` of the real result `r` is zero,
+its sign is that of `r`, or `s` when `r` is exactly zero. -/
+noncomputable def signZero (r : ℝ) (s : Bool) (z : Flt e m) : Flt e m :=
+  if z.toReal = 0 then zero (if r = 0 then s else decide (r < 0)) else z
+
+/-- Addition: the real sum, rounded. An exact zero sum is -0 only when both operands are negative. -/
+noncomputable def add (a b : Flt e m) : Flt e m :=
+  let r := a.toReal + b.toReal
+  signZero r (a.sign && b.sign) (ofReal r)
+
+/-- Subtraction: the real difference, rounded. An exact zero is -0 only for `-0 - +0`. -/
+noncomputable def sub (a b : Flt e m) : Flt e m :=
+  let r := a.toReal - b.toReal
+  signZero r (a.sign && !b.sign) (ofReal r)
+
+/-- Multiplication: the real product, rounded. A zero result has the xor of the operand signs. -/
+noncomputable def mul (a b : Flt e m) : Flt e m :=
+  let r := a.toReal * b.toReal
+  signZero r (a.sign ^^ b.sign) (ofReal r)
+
+/-- Division: the real quotient, rounded. A zero result has the xor of the operand signs.
+Uses Lean's real division, so dividing by zero gives zero; hardware differs there. -/
+noncomputable def div (a b : Flt e m) : Flt e m :=
+  let r := a.toReal / b.toReal
+  signZero r (a.sign ^^ b.sign) (ofReal r)
+
+/-- Negation: flips the sign bit. Exact, and equal to LLVM's `fneg` on every pattern. -/
+def neg (a : Flt e m) : Flt e m := ⟨a.bits ^^^ BitVec.twoPow _ (e + m)⟩
+
+noncomputable instance : Add (Flt e m) := ⟨add⟩
+noncomputable instance : Sub (Flt e m) := ⟨sub⟩
+noncomputable instance : Mul (Flt e m) := ⟨mul⟩
+noncomputable instance : Div (Flt e m) := ⟨div⟩
+instance : Neg (Flt e m) := ⟨neg⟩
+
+/-- The rounded pattern is finite and no farther from `r` than any finite pattern, provided the
+format has a finite pattern. -/
+theorem ofReal_nearest (r : ℝ) (hne : (finites : Finset (Flt e m)).Nonempty) :
+    (ofReal r : Flt e m).IsFinite ∧ ∀ y : Flt e m, y.IsFinite →
+      |(ofReal r : Flt e m).toReal - r| ≤ |y.toReal - r| := by
+  have hc := Classical.choose_spec (Finset.exists_min_image finites (roundKey r) hne)
+  simp only [ofReal, hne]
+  refine ⟨(Finset.mem_filter.1 hc.1).2, fun y hy => ?_⟩
+  have hk := hc.2 y (Finset.mem_filter.2 ⟨Finset.mem_univ _, hy⟩)
+  simp only [roundKey] at hk
+  rcases (Prod.Lex.toLex_le_toLex).1 hk with h | ⟨h, -⟩
+  · exact h.le
+  · exact h.le
+
+/-- Rounding a value that a finite pattern represents leaves it unchanged. -/
+theorem rnd_toReal (x : Flt e m) (hx : x.IsFinite) : rnd e m x.toReal = x.toReal := by
+  have hne : (finites : Finset (Flt e m)).Nonempty := ⟨x, Finset.mem_filter.2 ⟨Finset.mem_univ _, hx⟩⟩
+  have h := (ofReal_nearest x.toReal hne).2 x hx
+  simp only [sub_self, abs_zero] at h
+  exact sub_eq_zero.1 (abs_nonpos_iff.1 h)
+
+/-- The bit `e + m` alone, as a number below `2^(1 + e + m)`. -/
+private theorem two_pow_mod (e m : ℕ) : 2 ^ (e + m) % 2 ^ (1 + e + m) = 2 ^ (e + m) :=
+  Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by norm_num) (by omega))
+
+/-- A zero pattern of either sign reads as 0. -/
+theorem toReal_zero (s : Bool) : (zero s : Flt e m).toReal = 0 := by
+  have hm : (zero s : Flt e m).mant = 0 := by
+    cases s
+    · simp [zero, mant]
+    · simp only [zero, mant, ite_true]
+      rw [BitVec.extractLsb'_toNat, BitVec.toNat_twoPow, two_pow_mod, Nat.shiftRight_zero]
+      exact Nat.mod_eq_zero_of_dvd (Nat.pow_dvd_pow 2 (by omega))
+  have he : (zero s : Flt e m).expo = 0 := by
+    cases s
+    · simp [zero, expo]
+    · simp only [zero, expo, ite_true]
+      rw [BitVec.extractLsb'_toNat, BitVec.toNat_twoPow, two_pow_mod, Nat.shiftRight_eq_div_pow,
+        pow_add, Nat.mul_div_cancel _ (Nat.two_pow_pos m), Nat.mod_self]
+  unfold toReal decode
+  split_ifs <;> simp [hm]
+
+/-- Changing the sign of a zero result does not change its real value. -/
+theorem toReal_signZero (r : ℝ) (s : Bool) (z : Flt e m) : (signZero r s z).toReal = z.toReal := by
+  unfold signZero
+  split_ifs with h <;> simp [h, toReal_zero]
+
+/-- The real value of a sum is the rounded real sum. -/
+theorem toReal_add (a b : Flt e m) : (a + b).toReal = rnd e m (a.toReal + b.toReal) :=
+  toReal_signZero _ _ _
+
+/-- The real value of a difference is the rounded real difference. -/
+theorem toReal_sub (a b : Flt e m) : (a - b).toReal = rnd e m (a.toReal - b.toReal) :=
+  toReal_signZero _ _ _
+
+/-- The real value of a product is the rounded real product. -/
+theorem toReal_mul (a b : Flt e m) : (a * b).toReal = rnd e m (a.toReal * b.toReal) :=
+  toReal_signZero _ _ _
+
+/-- The real value of a quotient is the rounded real quotient. -/
+theorem toReal_div (a b : Flt e m) : (a / b).toReal = rnd e m (a.toReal / b.toReal) :=
+  toReal_signZero _ _ _
+
+end Flt
+
+/-- An `F64` from its bits as a `UInt64`, the form used by memory and by Lean's `Float.toBits`. -/
+def F64.ofUInt64 (u : UInt64) : F64 := ⟨u.toBitVec⟩
+
+/-- The bits of an `F64` as a `UInt64`. -/
+def F64.toUInt64 (x : F64) : UInt64 := ⟨x.bits⟩

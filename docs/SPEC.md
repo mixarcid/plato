@@ -145,6 +145,19 @@ What it does not give: any numerical statement about how close the result is. An
 
 **A further rule, `Negligible δ`,** is proposed for cutoffs: a term proven to have absolute value at most `δ` may be replaced by 0.
 
+### The float model
+
+One generic format, `Flt e m`, a structure holding a bit vector of `1 + e + m` bits: sign, `e` exponent bits, `m` mantissa bits. `F64 := Flt 11 52` and `F32 := Flt 8 23`. It is a structure, not a bit vector, so `+` on floats is never integer addition. `F64.ofUInt64` and `F64.toUInt64` convert to the `UInt64` used by memory and by Lean's `Float.toBits`. Defined in [Plato/Float.lean](../Plato/Float.lean).
+
+- **`decode`** is computable: a finite pattern (exponent field not all ones) gives its sign, integer significand `M` and exponent `E`, with the hidden bit and subnormals handled. **`toReal`** is `±M * 2^E`, and 0 for infinities and NaN. The value of a concrete pattern is proven by `decide` on `decode`, then `norm_num`.
+- **`ofReal r`** is the finite pattern minimizing the key (distance to `r`, odd mantissa, negative sign) in lexicographic order. This is round-to-nearest, ties to even. Above the largest finite value it gives that value, not infinity.
+- **Operations** `add`, `sub`, `mul`, `div` round the real result with `ofReal`, then apply IEEE's sign rule for a zero result: the sign of the real result if it is nonzero, otherwise `sa && sb` for `add`, `sa && !sb` for `sub`, and `sa xor sb` for `mul` and `div`. The sign rule does not change the real value, so `(a + b).toReal = rnd (a.toReal + b.toReal)` and likewise for the others. Division uses Lean's real division, so `x / 0` gives 0.
+- **`neg`** flips the sign bit. It is exact and equals LLVM's `fneg` on every pattern; `-x` is lowered to `fneg`, never to `fsub 0, x`.
+- **Exact values:** if `b` is finite, `rnd b.toReal = b.toReal`, because a nearest value is at distance 0. This is what `const_exact` uses.
+- Comparisons are added with the first cutoff, as `a.toReal < b.toReal`, matching `fcmp olt` for non-NaN inputs.
+
+The trust claim "hardware floats match the float model" is bit for bit, under the precondition that inputs are finite, no division is by zero, and every hardware result is finite.
+
 ### Base and its loop functions
 
 **Types.** `UInt8`, `UInt32`, `UInt64` (Lean's own fixed-width integers, which wrap on overflow), `Bool`, the modeled floats `F32` and `F64`, the memory type `Mem`, and tuples of these.
@@ -193,11 +206,10 @@ A single buffer means LLVM must assume any write can affect any read, which can 
 ## Open questions
 
 - **Reliance on LLVM's optimizer.** Proposed: run LLVM's standard optimizations on the emitted code, with strict float semantics (no fast-math), and trust it as we trust clang. Plato's transformations do what LLVM cannot: algorithms, real-number algebra, data representation. The Rust baseline uses the same optimizer.
-- **Exceptional float values.** The simple model covers finite values with correct rounding. It does not describe infinities, NaN, or negative zero faithfully. The proposed trust claim is "hardware agrees with the model as long as no operation overflows or produces NaN". Lean's convention `x / 0 = 0` also differs from hardware.
+- **Exceptional float values.** The model covers finite values, with correct rounding and signed zeros. It does not describe infinities or NaN, and Lean's convention `x / 0 = 0` differs from hardware. The proposed trust precondition is in [the float model](#the-float-model): finite inputs, no division by zero, finite results. How this precondition is checked or stated in the final theorem is open.
 - **Approximating a spec-defined function.** `newton_forward_flat` is defined only by its type. Applying `Limit dt` means approximating inside that type's predicate, then showing that any function satisfying the discretized predicate agrees, at grid times `n * dt`, with the iterated step function. Sketch: define spec-only functions through one generic "some element satisfying `P`" operator, so that the predicate is an ordinary argument and an approximation step can act on it. The existence of a solution stays a hypothesis, as it is in [lj.lean](../examples/lj.lean). Rungs 1 to 3 do not depend on this.
 - **Gradients at singular points.** Lennard-Jones is not differentiable where two particles coincide. Lean defines the gradient there as 0. If the explicit force formula does not agree at such points, the differentiation step needs the precondition that particles are distinct, and that precondition must then hold along a whole trajectory.
 - **Several buffers.** Whether to move from one memory buffer to several separate ones, to help LLVM's optimizer.
-- **Mathlib.** Which version to pin, and how to keep build times tolerable.
 
 ## What is trusted
 
