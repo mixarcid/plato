@@ -1,4 +1,4 @@
-import Mathlib
+import Plato.Float
 
 /-!
 Certificates: the record of how a compiled function was obtained from its spec.
@@ -69,6 +69,26 @@ theorem eq_of_uses_nil {a b : β} : (c : Cert a b) → c.uses = [] → a = b
     simp only [uses, List.append_eq_nil_iff] at h
     exact (eq_of_uses_nil c h.1).trans (eq_of_uses_nil d h.2)
 
+/-- The trust report's rule section: each rule used, how many times, and the places. -/
+def report {a b : β} (c : Cert a b) : String :=
+  let names := c.uses.map Prod.fst |>.dedup
+  if names.isEmpty then "No approximations: the chain is a proven equality." else
+  String.intercalate "\n" <| names.map fun n =>
+    let places := c.uses.filter (·.1 == n) |>.map Prod.snd
+    s!"{n}: {places.length} use(s): " ++ String.intercalate "; " places
+
 end Cert
+
+/-- Rounding to the format `Flt e m`: replacing a real `a` by `a` rounded to that format. -/
+noncomputable def Rule.round (name : String) (e m : ℕ) : Rule where
+  name := name
+  α := ℝ
+  rel a b := b = Flt.rnd e m a
+
+/-- The approximation `Round64`: rounding a real to the nearest Float64 leaves it unchanged. -/
+noncomputable def Round64 : Rule := Rule.round "Round64" 11 52
+
+/-- The approximation `Round32`: rounding a real to the nearest Float32 leaves it unchanged. -/
+noncomputable def Round32 : Rule := Rule.round "Round32" 8 23
 
 end Plato

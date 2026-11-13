@@ -21,12 +21,12 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 **Float model**
 - [x] `F64`: stored as 64 bits, with `toReal`, `ofReal` (round to nearest), and `add`, `sub`, `mul`, `div` defined as the real operation followed by rounding
 - [x] The lemmas `real_to_float` needs: `(a + b).toReal = rnd (a.toReal + b.toReal)` and the same for the other operations; exact constants
-- [ ] `F32` in the same way, with `Round32`
+- [x] `F32` in the same way, with `Round32`
 
 **Certificate**
-- [ ] Exact steps in both shapes, `ApproxStep`, and the chain that joins them
-- [ ] Rules as relations: `Round64`, `Round32`
-- [ ] Approval: a compilation lists its allowed rules; any other rule is an error
+- [x] Exact steps in both shapes, `ApproxStep`, and the chain that joins them
+- [x] Rules as relations: `Round64`, `Round32`
+- [x] Approval: a compilation lists its allowed rules; any other rule is an error
 - [ ] Trust report: rules used, counts, places, preconditions, axioms
 
 **Compilation session**

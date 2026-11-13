@@ -4,3 +4,6 @@ First run. No previous `review.md`.
 
 - Environment: Lean v4.35.0 via elan, Rust 1.99; no system clang/LLVM. Asked the user to `sudo apt install clang llvm`.
 - Decision: pin Mathlib `v4.35.0`, matching the installed toolchain (resolves the "Mathlib" open question; needs review).
+- Lake project, `lj.lean` moved to `examples/` (6e48460, f16a091). Decision: no Lean `module` system yet, since it hides definition bodies that transformations unfold.
+- Rust baselines `lj_pair_u`, `lj_u` with drivers reading a shared f64 input file (825c788). README rewritten with build steps and benchmark table (6d7c8ae).
+- Float model `Flt e m` (5c89144). Design reviewed by a subagent; adopted its fixes: IEEE zero-sign rule in the ops (needed for bit-for-bit trust), argmin rounding with a lexicographic tie key, computable `decode` so constants are proven by `decide`, `neg` as sign flip. Trust precondition sharpened: finite inputs, no division by zero, finite results (SPEC float model, needs review).
