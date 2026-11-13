@@ -1,3 +1,5 @@
+/-! The molecular dynamics example: Lennard-Jones energy and Newtonian trajectories, written as simply as possible. -/
+
 import Mathlib.Analysis.Calculus.Gradient.Basic
 import Mathlib.Analysis.Calculus.ContDiff.Basic
 import Mathlib.Analysis.Calculus.Deriv.Add

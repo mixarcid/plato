@@ -6,8 +6,8 @@ A box is checked when the item builds, has a test, and is committed.
 
 ## Setup
 
-- [ ] Lake project `Plato` with Mathlib pinned, on the toolchain that Mathlib version requires; `lake exe cache get` and `lake build` work from a clean checkout
-- [ ] `lj.lean` moved to `examples/` and building
+- [x] Lake project `Plato` with Mathlib pinned, on the toolchain that Mathlib version requires; `lake exe cache get` and `lake build` work from a clean checkout
+- [x] `lj.lean` moved to `examples/` and building
 - [ ] Rust crate in `examples/rust/` with one binary per ladder target
 - [ ] `scripts/bench.sh`: runs every target, checks Plato's result against Rust's, writes `bench/results/<run>.json`, and rewrites the README table
 - [ ] README: overview, build instructions, and the benchmark table listing every ladder target, including those that do not compile

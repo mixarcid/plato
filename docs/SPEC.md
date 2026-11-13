@@ -14,7 +14,7 @@ Related documents:
 
 Write the simplest correct program, or only its specification. Get the fast program through a library of small, proven transformations chosen by directives.
 
-Plato is not a universal compiler. The library grows only as far as needed to compile the example project, molecular dynamics ([lj.lean](../lj.lean)), to code as fast as hand-written Rust, and later to GPU code.
+Plato is not a universal compiler. The library grows only as far as needed to compile the example project, molecular dynamics ([lj.lean](../examples/lj.lean)), to code as fast as hand-written Rust, and later to GPU code.
 
 ### Architecture
 
@@ -194,7 +194,7 @@ A single buffer means LLVM must assume any write can affect any read, which can 
 
 - **Reliance on LLVM's optimizer.** Proposed: run LLVM's standard optimizations on the emitted code, with strict float semantics (no fast-math), and trust it as we trust clang. Plato's transformations do what LLVM cannot: algorithms, real-number algebra, data representation. The Rust baseline uses the same optimizer.
 - **Exceptional float values.** The simple model covers finite values with correct rounding. It does not describe infinities, NaN, or negative zero faithfully. The proposed trust claim is "hardware agrees with the model as long as no operation overflows or produces NaN". Lean's convention `x / 0 = 0` also differs from hardware.
-- **Approximating a spec-defined function.** `newton_forward_flat` is defined only by its type. Applying `Limit dt` means approximating inside that type's predicate, then showing that any function satisfying the discretized predicate agrees, at grid times `n * dt`, with the iterated step function. Sketch: define spec-only functions through one generic "some element satisfying `P`" operator, so that the predicate is an ordinary argument and an approximation step can act on it. The existence of a solution stays a hypothesis, as it is in [lj.lean](../lj.lean). Rungs 1 to 3 do not depend on this.
+- **Approximating a spec-defined function.** `newton_forward_flat` is defined only by its type. Applying `Limit dt` means approximating inside that type's predicate, then showing that any function satisfying the discretized predicate agrees, at grid times `n * dt`, with the iterated step function. Sketch: define spec-only functions through one generic "some element satisfying `P`" operator, so that the predicate is an ordinary argument and an approximation step can act on it. The existence of a solution stays a hypothesis, as it is in [lj.lean](../examples/lj.lean). Rungs 1 to 3 do not depend on this.
 - **Gradients at singular points.** Lennard-Jones is not differentiable where two particles coincide. Lean defines the gradient there as 0. If the explicit force formula does not agree at such points, the differentiation step needs the precondition that particles are distinct, and that precondition must then hold along a whole trajectory.
 - **Several buffers.** Whether to move from one memory buffer to several separate ones, to help LLVM's optimizer.
 - **Mathlib.** Which version to pin, and how to keep build times tolerable.

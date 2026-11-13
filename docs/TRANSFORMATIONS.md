@@ -1,6 +1,6 @@
 # Proposed transformation set for molecular dynamics on CPU
 
-The transformations needed to compile the code in [lj.lean](../lj.lean) to CPU code as fast as hand-written Rust, covering rungs 1 to 5 of [the ladder](SPEC.md#the-ladder). GPU and multithreading are not covered.
+The transformations needed to compile the code in [lj.lean](../examples/lj.lean) to CPU code as fast as hand-written Rust, covering rungs 1 to 5 of [the ladder](SPEC.md#the-ladder). GPU and multithreading are not covered.
 
 Every entry is planned; none is proven yet. An entry's name becomes a link to its Lean declaration when it is proven.
 
@@ -98,7 +98,7 @@ Which integrator results depends only on which variants of `deriv_as_limit` and 
 | `cell_candidates` | the particles within `rc` of particle `i` are all in the 27 cells around `i`'s cell; used with `filter_superset` | exact, given all particles lie inside the grid | lemma | 5 |
 | `neighbor_list` | reuses a candidate list built with a larger radius for several time steps, rebuilding when any particle has moved more than half the margin | exact | lemma | 5 |
 
-These replace the O(N²) pair loop with work proportional to N. [lj.lean](../lj.lean) has no periodic boundary; if one is added to the spec, a minimum-image lemma joins this group.
+These replace the O(N²) pair loop with work proportional to N. [lj.lean](../examples/lj.lean) has no periodic boundary; if one is added to the spec, a minimum-image lemma joins this group.
 
 ## Floats and machine integers
 

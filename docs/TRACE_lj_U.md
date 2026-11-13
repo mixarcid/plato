@@ -1,6 +1,6 @@
 # Example compilation: `lj_U` from spec to LLVM
 
-`lj_U` from [lj.lean](../lj.lean) through every stage of its compilation, naming each transformation or approximation and showing the function after each one. Transformation names refer to [TRANSFORMATIONS.md](TRANSFORMATIONS.md).
+`lj_U` from [lj.lean](../examples/lj.lean) through every stage of its compilation, naming each transformation or approximation and showing the function after each one. Transformation names refer to [TRANSFORMATIONS.md](TRANSFORMATIONS.md).
 
 This is the intended compilation. `lj_U` does not compile yet, and the Lean shows the shape of each stage, not checked code.
 
