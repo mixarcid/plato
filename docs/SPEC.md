@@ -204,15 +204,17 @@ def Loop.rangeU64 (lo hi : UInt64) (init : S) (body : UInt64 → S → S) : S
 - **Memory is used linearly.** Each `Mem` value is used at most once after a write, so a write can update the real memory in place. If a term breaks this, the translator fails; it cannot produce wrong code.
 - **No `Nat`, no reals, no functions as data.** Earlier transformations must have removed them.
 
-**The LLVM side.** An LLVM function is a control-flow graph, so its semantics is an interpreter that takes a step budget and can get stuck on undefined behavior:
+**The LLVM side.** An LLVM function is a control-flow graph of basic blocks. Each block is a list of SSA instructions, each defining a numbered register, followed by a terminator. Operands are registers, function arguments, or constants (a float constant is its bit pattern). The semantics is an interpreter that takes a step budget and can get stuck on undefined behavior:
 
 ```lean
-def LLVM.step  : Program → State → Option State
-def LLVM.runFor (p : Program) (fuel : ℕ) : State → Option State
-noncomputable def LLVM.run (p : Program) : State → State   -- the result, if some budget suffices
+def LLVM.step  : Func → State → Option State
+def LLVM.runFor (f : Func) (fuel : ℕ) : State → Option State   -- structural on fuel
+def LLVM.call (f : Func) (args : List Val) (fuel : ℕ) : Option Val
 ```
 
-The translator's proof shows that the program terminates, never gets stuck, and returns the same value as the Base term. `LLVM.run` does not need to be executable, because `implemented_by` runs the native code.
+A float instruction's result is the model's operation, for example `fadd double %a, %b` gives `Flt.add a b`. A Base term over scalars translates to one block. Its correctness theorem, `∀ x, LLVM.call p (encode x) fuel = some (g x)`, is proven by `rfl`: the kernel runs the interpreter on symbolic arguments, and the float operations stay unevaluated applications. Loops, in rung 2, need induction lemmas, one per construct. `LLVM.run` does not need to be executable, because `implemented_by` runs the native code.
+
+**The native boundary.** The printed LLVM text is compiled by clang into an object file linked into the Lean executable. `F64` is not a scalar to Lean's foreign function interface, so the native function is declared over Lean's `Float` with `@[extern]`. The compiled definition is bound with `implemented_by` to a wrapper that converts each `F64` to a `Float` and back through its bits. The trusted glue is this wrapper and the `@[extern]` declaration.
 
 ### Memory model and data layout
 

@@ -76,7 +76,8 @@ def roundStep (rule : Name) (e m : Nat) (before : Expr) : MetaM (Option (Expr ×
         mkLambdaFVars #[g] (s.replaceFVars used.toArray (← projections g used.length).toArray)
       let rhs ← withLocalDecl `g .default γ fun g => do
         mkLambdaFVars #[g] (rnd (lhs.beta #[g]))
-      found.set (some (γ, lhs, rhs, toString (← ppExpr s), used.length))
+      let place := " ".intercalate ((toString (← ppExpr s)).splitOn "\n" |>.map String.trimAscii |>.map toString)
+      found.set (some (γ, lhs, rhs, place, used.length))
       return s
     | return none
   let some (γ, lhs, rhs, place, _) ← found.get | return none
