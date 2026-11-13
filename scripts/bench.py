@@ -1,0 +1,94 @@
+"""Benchmark suite: runs each ladder target in Rust and in Plato on the same inputs, checks the
+results agree bit for bit, writes bench/results/<run>.json and rewrites the README table."""
+
+import json, os, random, re, struct, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INPUTS = os.path.join(ROOT, "bench", "inputs")
+RUST = os.path.join(ROOT, "examples", "rust", "target", "release")
+PLATO = os.path.join(ROOT, ".lake", "build", "bin")
+
+def write_f64s(path, xs):
+    with open(path, "wb") as f:
+        f.write(struct.pack("<%dd" % len(xs), *xs))
+
+def gen_pair(path, n=4096, seed=1):
+    """Records of (σ, ε, x1, y1, z1, x2, y2, z2) with pair distances around σ."""
+    r = random.Random(seed)
+    xs = []
+    for _ in range(n):
+        p1 = [r.uniform(0, 10) for _ in range(3)]
+        p2 = [c + r.uniform(-1.5, 1.5) for c in p1]
+        xs += [r.uniform(0.9, 1.1), r.uniform(0.5, 1.5)] + p1 + p2
+    write_f64s(path, xs)
+
+def gen_lj_u(path, n=2000, seed=2):
+    """n, σ (n×n), ε (n×n), positions (3n) on a jittered lattice."""
+    r = random.Random(seed)
+    side = int(round(n ** (1 / 3))) + 1
+    pos = []
+    for i in range(n):
+        a, b, c = i % side, (i // side) % side, i // (side * side)
+        pos += [1.1 * a + r.uniform(-0.05, 0.05), 1.1 * b + r.uniform(-0.05, 0.05), 1.1 * c + r.uniform(-0.05, 0.05)]
+    sig = [r.uniform(0.95, 1.05) for _ in range(n * n)]
+    eps = [r.uniform(0.5, 1.5) for _ in range(n * n)]
+    write_f64s(path, [float(n)] + sig + eps + pos)
+
+# Each target: README label, input generator, Rust binary, Plato binary, repetitions.
+TARGETS = [
+    ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 2000),
+    ("`lj_U`", gen_lj_u, "lj_u", "plato_lj_u", 20),
+    ("forces", None, None, None, 0),
+    ("trajectory", None, None, None, 0),
+    ("fast CPU", None, None, None, 0),
+    ("GPU", None, None, None, 0),
+]
+
+def run(binary, inp, reps):
+    """Runs a driver; returns (result lines, ns per call)."""
+    p = subprocess.run([binary, inp, str(reps)], capture_output=True, text=True, check=True)
+    return p.stdout.split(), float(p.stderr.strip().splitlines()[-1])
+
+def fmt_time(ns):
+    return "%.1f ns" % ns if ns < 1e4 else "%.2f ms" % (ns / 1e6)
+
+def main():
+    os.makedirs(INPUTS, exist_ok=True)
+    subprocess.run(["cargo", "build", "--release", "-q"], cwd=os.path.join(ROOT, "examples", "rust"), check=True)
+    rows = []
+    for label, gen, rust_bin, plato_bin, reps in TARGETS:
+        row = {"target": label.strip("`"), "compiles": False, "approximations": None,
+               "plato_ns": None, "rust_ns": None, "ratio": None, "agree": None}
+        if gen:
+            inp = os.path.join(INPUTS, rust_bin + ".bin")
+            gen(inp)
+            out_r, row["rust_ns"] = run(os.path.join(RUST, rust_bin), inp, reps)
+            pb = os.path.join(PLATO, plato_bin)
+            if os.path.exists(pb):
+                out_p, row["plato_ns"] = run(pb, inp, reps)
+                row["compiles"] = True
+                row["approximations"] = "Round64"
+                row["ratio"] = row["plato_ns"] / row["rust_ns"]
+                row["agree"] = out_p == out_r
+        rows.append((label, row))
+    run_name = os.environ.get("PLATO_RUN", time.strftime("%Y-%m-%d-%H%M"))
+    os.makedirs(os.path.join(ROOT, "bench", "results"), exist_ok=True)
+    with open(os.path.join(ROOT, "bench", "results", run_name + ".json"), "w") as f:
+        json.dump([r for _, r in rows], f, indent=2)
+    table = ["| Target | Compiles | Approximations | Plato | Rust | Ratio | Results agree |",
+             "|---|---|---|---|---|---|---|"]
+    for label, r in rows:
+        cell = lambda v, f: f(v) if v is not None else ""
+        table.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+            label, "yes" if r["compiles"] else "no", r["approximations"] or "",
+            cell(r["plato_ns"], fmt_time), cell(r["rust_ns"], fmt_time),
+            cell(r["ratio"], lambda x: "%.2f" % x),
+            cell(r["agree"], lambda x: "bit for bit" if x else "**no**")))
+    readme = os.path.join(ROOT, "README.md")
+    text = open(readme).read()
+    text = re.sub(r"\| Target \| Compiles.*?(?=\n\n|\Z)", "\n".join(table), text, flags=re.S)
+    open(readme, "w").write(text)
+    print("\n".join(table))
+
+if __name__ == "__main__":
+    sys.exit(main())

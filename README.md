@@ -23,9 +23,9 @@ scripts/bench.sh        # benchmark suite, updates the table below
 
 | Target | Compiles | Approximations | Plato | Rust | Ratio | Results agree |
 |---|---|---|---|---|---|---|
-| `lj_pair_U` | no | | | | | |
-| `lj_U` | no | | | | | |
-| forces | no | | | | | |
-| trajectory | no | | | | | |
-| fast CPU | no | | | | | |
-| GPU | no | | | | | |
+| `lj_pair_U` | no |  |  | 1.6 ns |  |  |
+| `lj_U` | no |  |  | 4.30 ms |  |  |
+| forces | no |  |  |  |  |  |
+| trajectory | no |  |  |  |  |  |
+| fast CPU | no |  |  |  |  |  |
+| GPU | no |  |  |  |  |  |
