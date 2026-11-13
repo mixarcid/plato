@@ -1,0 +1,160 @@
+# Proposed transformation set for molecular dynamics on CPU
+
+The transformations needed to compile the code in [lj.lean](../lj.lean) to CPU code as fast as hand-written Rust, covering rungs 1 to 5 of [the ladder](SPEC.md#the-ladder). GPU and multithreading are not covered.
+
+Every entry is planned; none is proven yet. An entry's name becomes a link to its Lean declaration when it is proven.
+
+A worked example using the rung 1 and 2 transformations is in [TRACE_lj_U.md](TRACE_lj_U.md).
+
+## How to read the tables
+
+**Status** is one of:
+
+- **exact**: a proven equality, with no conditions.
+- **exact, given …**: a proven equality that needs a precondition or side condition, which is named.
+- **approximation**: an [approximation rule](SPEC.md#how-an-approximation-is-recorded). These are the only unproven steps.
+
+**Kind** is one of the [three kinds of transformation](SPEC.md#how-a-transformation-is-represented): a *lemma*, a lemma set with a *driver*, or the *translator*.
+
+**Rung** is the first rung that needs it.
+
+The approximations, in one place:
+
+| Rule | Idealization | Rung |
+|---|---|---|
+| `Round64` | rounding a real to Float64 leaves it unchanged | 1 |
+| `Round32` | the same for Float32 | 1 |
+| `Limit dt` | the limit of `E h` as `h → 0` may be replaced by `E dt` | 4 |
+| `Negligible δ` | a term proven to be at most `δ` in absolute value may be replaced by 0 | 5 |
+
+Everything else in this document is proven.
+
+## Structure of definitions
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `inline` | replaces a call by the body of the called definition | exact | lemma | 1 |
+| `let_intro` | names a repeated subexpression so it is computed once | exact | lemma | 1 |
+| `hoist_invariant` | moves a `let` that does not depend on the loop variable out of the loop | exact | lemma | 2 |
+| `rewrite_by` | replaces an expression by a given equal one, with the equality proven by a supplied tactic (`ring`, `field_simp`, …). The general escape hatch. | exact | lemma | 1 |
+| `instantiate_spec` | replaces a spec-only function by a given function that satisfies the same type, and re-checks everything that depends on it | exact | driver | 4 |
+
+## Real-number algebra
+
+All of these act on real-number expressions and must run before the float conversion, because they are not valid on floats.
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `even_pow_of_norm` | `(a / ‖v‖)^(2k)` becomes `(a^2 / ‖v‖^2)^k`, removing the square root | exact | lemma | 1 |
+| `norm_sq_expand` | `‖v‖^2` for a vector in ℝ^3 becomes the sum of squared components; `‖a - b‖^2` becomes `dx*dx + dy*dy + dz*dz` | exact | lemma | 1 |
+| `pow_to_mul` | a small constant power becomes multiplications, sharing intermediate results (`x^6` from `x^2`) | exact | driver | 1 |
+| `div_to_mul_inv` | computes a reciprocal once and multiplies by it, where one value is divided into several times | exact | lemma | 3 |
+| `factor_common` | pulls a shared factor out of a group of expressions, for example the scalar part of the three force components | exact | lemma | 3 |
+
+## Calculus
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `flatten_roundtrip` | removes `unflatten_pos (flatten_pos x)` pairs, so the energy and its gradient are stated over per-particle positions | exact | lemma | 3 |
+| `grad_symbolic` | turns `∇ U` for a closed-form `U` into an explicit expression, using Mathlib's derivative lemmas | exact, given differentiability at the point | driver | 3 |
+| `grad_of_pair_sum` | the gradient of a sum over pairs with respect to particle `k` becomes a sum over the pairs that contain `k` | exact | lemma | 3 |
+| `pair_symmetry` | computes each pair's force once and adds it to one particle and subtracts it from the other (Newton's third law), halving the work | exact | lemma | 3 |
+
+The differentiability condition is an [open question](SPEC.md#open-questions): Lennard-Jones is not differentiable where two particles coincide.
+
+## Limits and time stepping
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `deriv_as_limit` | `deriv x t` becomes the limit of a difference quotient as `h → 0`. Variants: forward, backward, central. | exact, given `x` differentiable | lemma | 4 |
+| `second_deriv_as_limit` | `deriv (deriv x) t` becomes the limit of `(x (t+h) - 2 * x t + x (t-h)) / h^2` | exact, given `x` twice continuously differentiable | lemma | 4 |
+| `Limit dt` | drops a limit, evaluating at `h = dt` | approximation | lemma | 4 |
+| `solve_recurrence` | rearranges the resulting difference equation to give `x (t+dt)` from earlier values | exact | lemma | 4 |
+| `grid_solution` | any function satisfying the difference equation, evaluated at `n * dt`, equals `n` applications of the step function to the initial state | exact, given a solution exists | lemma | 4 |
+| `iterate_to_loop` | `n` applications of a step function become a loop carrying the state | exact | lemma | 4 |
+| `rolling_window` | a time-indexed sequence of which only the last `k` entries are used is stored as `k` values | exact | driver | 4 |
+
+Which integrator results depends only on which variants of `deriv_as_limit` and `second_deriv_as_limit` are chosen. The central second difference gives Verlet. The way `Limit dt` acts inside a spec-only function's type is an [open question](SPEC.md#open-questions).
+
+## Sums and loops
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `sum_to_loop` | a finite sum over `Fin N` becomes a loop from 0 to `N` with an accumulator | exact | lemma | 2 |
+| `filtered_sum_to_bounds` | a sum over `j` with `i < j` becomes a loop from `i + 1` to `N`, with no test in the body | exact | lemma | 2 |
+| `accumulator_thread` | an inner loop that sums from 0 and is then added to an outer accumulator instead starts from the outer accumulator | exact (over ℝ) | lemma | 2 |
+| `loop_fusion` | two loops over the same range become one | exact, given the second does not read what the first writes at later indices | lemma | 3 |
+| `filter_superset` | a sum over the elements of a set that pass a test becomes a sum over any smaller candidate set that still contains all passing elements | exact, given the containment proof | lemma | 5 |
+| `sum_split_accumulators` | one accumulator becomes several that are combined at the end, which lets the sum use vector instructions | exact (over ℝ) | lemma | optional |
+
+`accumulator_thread` and `sum_split_accumulators` change the order of additions. They are exact over the reals and so must run before the float conversion.
+
+## Algorithms for short-range forces
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `Negligible δ` | as a cutoff: drops pair terms beyond a distance `rc`, given a proven bound `δ` on the size of a term at that distance | approximation | lemma | 5 |
+| `cell_binning` | sorts particles into a grid of cells of side at least `rc`, built with a counting sort | exact | lemma | 5 |
+| `cell_candidates` | the particles within `rc` of particle `i` are all in the 27 cells around `i`'s cell; used with `filter_superset` | exact, given all particles lie inside the grid | lemma | 5 |
+| `neighbor_list` | reuses a candidate list built with a larger radius for several time steps, rebuilding when any particle has moved more than half the margin | exact | lemma | 5 |
+
+These replace the O(N²) pair loop with work proportional to N. [lj.lean](../lj.lean) has no periodic boundary; if one is added to the spec, a minimum-image lemma joins this group.
+
+## Floats and machine integers
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `restrict_to_floats` | specializes a real-valued function to inputs that are exactly representable, so its arguments become floats read as reals | exact | lemma | 1 |
+| `Round64`, `Round32` | wraps one real arithmetic result in rounding | approximation | lemma | 1 |
+| `real_to_float` | applies the rounding rule at every arithmetic operation, then folds each "round of a real operation on float values" into the float operation, which is equal by definition | exact, apart from the `Round` steps it inserts | driver | 1 |
+| `const_exact` | a literal such as `4` or `0` that is exactly representable becomes a float constant | exact | lemma | 1 |
+| `nat_to_u64` | natural-number loop counters and index arithmetic become `UInt64` | exact, given a bound showing nothing overflows | driver | 2 |
+| `real_to_int_floor` | `⌊x⌋` for a float-valued `x` becomes a float-to-integer conversion, for cell indices | exact, given `x` in range | lemma | 5 |
+
+## Data in memory
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `vec_to_scalars` | a small fixed-size vector argument, such as a point in ℝ^3, becomes separate scalar arguments | exact | lemma | 1 |
+| `fn_to_mem` | an input of type `Fin n → F64` (or a matrix, or a vector of 3D points) becomes reads from the memory buffer at a given offset | exact, given the buffer holds the data | driver | 2 |
+| `build_to_mem` | an output array defined by a function of the index becomes a loop of writes into a region of the buffer | exact, given the region is disjoint from what is still read | driver | 3 |
+| `update_in_place` | an array that is replaced by a new version of itself, with the old version not used again, is updated in the same region | exact, given the old version is dead | lemma | 4 |
+| `layout_static` | assigns each array its offset as a function of the problem size | exact | driver | 2 |
+| `aos_to_soa` | stores `x y z x y z …` as three separate arrays | exact | lemma | optional |
+| `discharge_bounds` | proves the in-bounds condition of each memory access from loop bounds and the layout | exact | driver | 2 |
+
+## Lowering to LLVM
+
+The translator from Base to LLVM, with one lemma per Base construct.
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `lower_op` | a `let` of a scalar operation becomes one LLVM instruction | exact | translator | 1 |
+| `lower_if` | a conditional becomes a branch and a merge point | exact | translator | 2 |
+| `lower_loop` | `Loop.rangeU64` becomes a loop head, body and exit, with the state carried in the head | exact | translator | 2 |
+| `lower_load_store` | a memory read or write becomes an address computation and a `load` or `store` | exact | translator | 2 |
+| `lower_call` | a call to another Base function becomes an LLVM `call` | exact | translator | 3 |
+| `lower_extern` | a POSIX-level operation on the `World` becomes a call to the external function | exact | translator | 4 |
+
+## Input and output
+
+The PDB and DCD encoders are ordinary Plato code, compiled with the groups above. What IO adds:
+
+| Name | What it does | Status | Kind | Rung |
+|---|---|---|---|---|
+| `inline` on the file API | `writeBinFile` becomes `open`, `write`, `close` | exact | lemma | 4 |
+| `stream_writes` | writing a concatenation becomes a sequence of writes, so frames go out as they are produced | exact | lemma | 4 |
+| `decimal_digits` | the decimal text of a number rounded to a fixed number of places becomes a digit loop, for PDB coordinates | exact | lemma | 4 |
+| `float_bits` | the bytes of a float value become a store of that value, for DCD frames | exact | lemma | 4 |
+
+## What each rung needs
+
+| Rung | Target | Groups used |
+|---|---|---|
+| 1 | `lj_pair_U` | structure of definitions, real-number algebra, floats, `vec_to_scalars`, `lower_op` |
+| 2 | `lj_U` | adds sums and loops, data in memory, `nat_to_u64`, and loops and memory in lowering |
+| 3 | forces | adds calculus, `build_to_mem`, `lower_call` |
+| 4 | trajectory and harness | adds limits and time stepping, input and output, `update_in_place`, `lower_extern` |
+| 5 | fast CPU | adds algorithms for short-range forces, `filter_superset`, `real_to_int_floor` |
+
+Rungs 1 and 2 together need about 20 transformations. That is the size of the first library.

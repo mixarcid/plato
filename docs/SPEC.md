@@ -1,0 +1,216 @@
+# Plato: Specification
+
+What Plato is and what it must do. [Decisions](#decisions) are settled and change only with the user's approval. [Proposals](#proposals) are the working design and are revised when a ladder rung shows a problem. Lean code here is illustrative, not a committed API.
+
+Related documents:
+
+- [PLAN.md](PLAN.md): the ladder rungs as checklists.
+- [TRANSFORMATIONS.md](TRANSFORMATIONS.md): the catalogue of transformations for the molecular dynamics example on CPU.
+- [TRACE_lj_U.md](TRACE_lj_U.md): a full example compilation of `lj_U`, stage by stage, down to LLVM.
+
+## Decisions
+
+### Thesis
+
+Write the simplest correct program, or only its specification. Get the fast program through a library of small, proven transformations chosen by directives.
+
+Plato is not a universal compiler. The library grows only as far as needed to compile the example project, molecular dynamics ([lj.lean](../lj.lean)), to code as fast as hand-written Rust, and later to GPU code.
+
+### Architecture
+
+- **Shallow embedding.** At every stage the program is an ordinary Lean term. There are no intermediate languages with their own semantics, with one exception at the very bottom (LLVM).
+- **A transformation** takes a Lean term and returns a new term plus a proof that the two are equal. The Lean kernel checks every proof each time a transformation is applied, so a buggy transformation can fail but cannot produce a wrong result silently.
+- **A compilation** is a sequence of transformations:
+  1. replace spec-only (opaque) functions with simple implementations;
+  2. large optimizations that change the algorithm;
+  3. smaller optimizations;
+  4. lowering to a tiny subset of Lean, called [Base](#base-and-its-loop-functions);
+  5. translation of Base to LLVM, also proven.
+- **Directives** select the transformations. They are ordinary Lean tactics. A custom directive syntax, and compiling the compilation process itself, come after the transformation library.
+- **Transformations stay simple.** They may be slow. They get optimized by the transformations themselves.
+
+### Approximations
+
+Some steps cannot be equalities: real numbers become floats, and an exact ODE solution becomes a discretization.
+
+- An approximation is a named, explicitly approved step. It is never a Lean `axiom`, because most approximations are false as equalities.
+- **Always the narrowest approximation possible.** An approximation states one small idealization, and everything around it is proven. There is no opaque "use Verlet" approximation.
+- The approximation rules:
+  - **`Round64` and `Round32`**: rounding a real to the nearest Float64 (or Float32) leaves it unchanged. These are two different approximations.
+  - **`Limit dt`**: an expression of the form "the limit of `E h` as `h → 0`" may be replaced by `E dt`. Integrators such as Verlet come from this plus proven identities about derivatives.
+- Real-number algebra is done first, where rewrites are exact. Floats come in as late as possible.
+
+### The bottom of the chain
+
+- **Base** is a tiny subset of Lean: first-order functions over machine scalars and one byte-array memory, with pointers as integer offsets into that memory, and loops written with special loop functions.
+- **LLVM has a formal semantics in Lean.** There is a Lean data type for LLVM programs and a Lean function that gives a program its meaning. The last transformation produces an LLVM program together with a proof that its meaning equals the Base term. The semantics covers only the LLVM instructions Plato emits and grows on demand.
+- **Floats have a simple model of our own.** A Float64 is stored as its 64 bits. Each operation is defined as "do the operation on real numbers, then round". Lean's built-in `Float` is not used in proofs because nothing can be proven about it.
+
+### Parallelism
+
+- CPU first.
+- For GPU: the semantics stay sequential. A GPU launch is a parallel-for whose meaning is a sequential loop, and using it requires a proof that iterations touch disjoint memory. One trusted assumption says the GPU behaves like that loop.
+- Atomics, shared memory and other multiprocessing techniques are wanted after that. Nothing in the design should rule them out.
+
+### Input and output
+
+- The outside world is modeled as a Lean type `World` holding file contents. An IO program is a pure function `World → World`.
+- At the bottom, the LLVM semantics has a table of external functions at POSIX level: `open`, `write`, `close`, and `read` when needed. Each has a defined effect on memory and the world.
+- On top, Plato provides high-level functions that mirror Lean's own API (`writeBinFile` and so on), defined in plain Lean from the POSIX-level ones. Compiling them is unfolding definitions.
+- Semantically a file write is one whole-buffer write. Streaming is a proven transformation.
+- The trajectory harness (PDB and DCD output) is compiled by Plato too.
+- Failure rule: the model's operations always succeed; the compiled code aborts if the OS reports an error. The guarantee is "if the program exits normally, the files match the spec".
+
+### The compiled artifact
+
+```lean
+def f_compiled (x : A) : B := decode (LLVM.run p (encode x))   -- an ordinary Lean definition
+-- certificate: f_compiled matches f, up to the approved approximations
+attribute [implemented_by f_native] f_compiled                 -- runs the native code
+```
+
+- `encode` and `decode` are Lean functions and are covered by the proofs.
+- `implemented_by` is used only to run the LLVM code. Lean does not check it, so "the native code computes `LLVM.run p`" is a trusted claim.
+- A compiled IO program is exposed as an ordinary Lean `IO` action. Its guarantee is stated against the `World → World` model, with one trusted claim that the action changes the real file system the way the model says.
+
+### The ladder
+
+Each rung is compiled end to end, with the full chain down to LLVM, before the next starts. A rung is finished only when its compiled code matches a hand-written Rust baseline.
+
+| Rung | Target | What it adds |
+|---|---|---|
+| 1 | `lj_pair_U` | float approximation, Base, LLVM semantics, the final proof |
+| 2 | `lj_U` | sums to loops, data in memory |
+| 3 | forces, `-∇ lj_U` | symbolic differentiation, writing output arrays |
+| 4 | trajectory, `newton_forward U pos vel (n * dt)` | `Limit dt`, time stepping, then the PDB/DCD harness and IO |
+| 5 | fast CPU | cutoff, cell lists, neighbor lists |
+| 6 | GPU | parallel-for, GPU target |
+
+**Benchmarks.** Every compiled function has a Rust counterpart and a benchmark comparing the two. The README carries a table with the state of each function: whether it compiles, both run times, and the ratio.
+
+## Proposals
+
+### How a transformation is represented
+
+There are three kinds, from simplest to most involved. Most transformations are the first kind.
+
+1. **A lemma.** The transformation is a theorem `lhs = rhs`, possibly with side conditions. Applying it means rewriting with that theorem at a chosen place in the term. Lean's existing rewriting tactics do the work and build the proof. Example: the no-sqrt rewrite for even powers of a norm.
+2. **A lemma set with a driver.** Some transformations must walk the term and apply different lemmas depending on what they find, such as converting every arithmetic operation to floats, or differentiating an expression. These are a set of lemmas plus a small procedure that decides which to apply where. The procedure only chooses; the lemmas carry the proof.
+3. **A translator.** The Base-to-LLVM step produces a new object (an LLVM program) instead of rewriting a term. It walks the Base term with one lemma per construct, for example "if the loop body compiles to block `B`, then the loop compiles to this loop skeleton around `B`".
+
+**Form of a proven step.** A step relates a function `f` to a new function `g`, and comes in two shapes:
+
+```lean
+-- same types on both sides
+∀ x, Pre x → f x = g x
+
+-- the representation of the data changes
+∀ x, Pre x → f x = decode (g (encode x))
+```
+
+`Pre` collects preconditions on the inputs, such as "the arrays fit in memory". Preconditions accumulate along the chain and appear in the final statement.
+
+**Stages are inspectable.** Each stage of a compilation can be saved as a named definition (`lj_U.s3`) and printed. This is how a person or an agent sees what a directive did.
+
+### How an approximation is recorded
+
+**Why not a theorem.** A relation "`a` is approximately `b`" that contains every equality and every use of an approved rule, and is closed under placing terms inside larger contexts, relates everything to everything. Given one real `x` that rounding changes, the context `fun y => if y = x then a else b` turns `x ≈ round x` into `a ≈ b` for any `a` and `b`. A theorem stating it would be true of every program.
+
+**The certificate.** The result of a compilation is a certificate, a piece of data. It is a list of steps from the spec to the compiled function, where each step is one of:
+
+- **an exact step**: a kernel-checked equality, in one of the [two shapes above](#how-a-transformation-is-represented);
+- **an approximation step**: a record that names the rule, the place it was applied, and what was replaced by what.
+
+```lean
+/-- One use of rule `R` inside the context `ctx`. All three proofs are kernel-checked. -/
+structure ApproxStep (R : α → α → Prop) (before after : β) where
+  ctx    : α → β
+  lhs    : α
+  rhs    : α
+  ok     : R lhs rhs               -- the rule permits replacing lhs by rhs
+  h_pre  : before = ctx lhs
+  h_post : after  = ctx rhs
+```
+
+A rule is a relation defined in Lean. For example `Round64 a b` holds exactly when `b` is `a` rounded to Float64, and `Limit dt a b` holds when `a` is the limit of some `E h` as `h → 0` and `b` is `E dt`. A rule applied under a loop or function binder uses the rule lifted pointwise.
+
+What this gives:
+
+- **A precise, checked statement.** The compiled function is obtained from the spec by proven equalities, plus replacements permitted by the listed rules at the listed places. Nothing else can have happened.
+- **Approval.** A compilation declares the rules it allows. A certificate containing any other rule is rejected.
+- **A trust report computed from data.** The report lists each rule, how many times it was used, and where.
+- **A path to discharging.** A rule can be given a quantitative meaning (for example a relative error bound for rounding), and a certificate can then be turned into an error-bound theorem where the contexts allow it.
+
+What it does not give: any numerical statement about how close the result is. An approximation is also not small where the program is discontinuous, such as a branch on a float comparison.
+
+**A further rule, `Negligible δ`,** is proposed for cutoffs: a term proven to have absolute value at most `δ` may be replaced by 0.
+
+### Base and its loop functions
+
+**Types.** `UInt8`, `UInt32`, `UInt64` (Lean's own fixed-width integers, which wrap on overflow), `Bool`, the modeled floats `F32` and `F64`, the memory type `Mem`, and tuples of these.
+
+**Terms.**
+
+- `let` bindings of primitive operations on scalars;
+- `if … then … else …`;
+- memory reads and writes: `mem.loadF64 addr`, `mem.storeF64 addr v`, and the same for the integer types;
+- calls to other Base functions, by name (no function values, no closures);
+- loops, through one loop function:
+
+```lean
+/-- Runs `body` for i = lo, lo+1, …, hi-1, threading a state. No iterations if lo ≥ hi. -/
+def Loop.rangeU64 (lo hi : UInt64) (init : S) (body : UInt64 → S → S) : S
+```
+
+`Loop.rangeU64` is defined in Lean by ordinary recursion, so it is a normal total function in proofs. The translator turns it into a plain machine loop. The state `S` is a tuple of scalars and possibly the memory. A bounded `while` with early exit is added when a transformation first needs one.
+
+**Rules that make Base trivially compilable.**
+
+- **Memory accesses carry in-bounds proofs.** An out-of-bounds read in LLVM is undefined, so the Base read takes a proof that the address is inside the buffer. These proofs are produced when lowering, mostly automatically from loop bounds and the layout.
+- **Memory is used linearly.** Each `Mem` value is used at most once after a write, so a write can update the real memory in place. If a term breaks this, the translator fails; it cannot produce wrong code.
+- **No `Nat`, no reals, no functions as data.** Earlier transformations must have removed them.
+
+**The LLVM side.** An LLVM function is a control-flow graph, so its semantics is an interpreter that takes a step budget and can get stuck on undefined behavior:
+
+```lean
+def LLVM.step  : Program → State → Option State
+def LLVM.runFor (p : Program) (fuel : ℕ) : State → Option State
+noncomputable def LLVM.run (p : Program) : State → State   -- the result, if some budget suffices
+```
+
+The translator's proof shows that the program terminates, never gets stuck, and returns the same value as the Base term. `LLVM.run` does not need to be executable, because `implemented_by` runs the native code.
+
+### Memory model and data layout
+
+- **`Mem`** is a byte array with a size below 2^64. Reads and writes of wider values are little-endian.
+- **Addresses** are `UInt64` offsets into the one buffer. In LLVM the buffer is a pointer argument and an access is `getelementptr i8, ptr %mem, i64 %addr` followed by `load` or `store`.
+- **Layout is decided by a transformation.** The step that moves data into memory (`fn_to_mem` in [TRANSFORMATIONS.md](TRANSFORMATIONS.md#data-in-memory)) is given, or computes, an offset for each array. An array of `n` values of 8 bytes at offset `off` holds element `k` at `off + 8 * k`. A vector of 3D points is stored as `x y z x y z …`.
+- **No allocator.** All buffers needed by a function are laid out up front as a function of the problem size. Dynamic allocation is added when a rung needs it.
+- **The Lean boundary.** User-facing array types are backed by a `ByteArray`, so that `encode` is cheap. Only scalars and one byte array cross into native code.
+
+A single buffer means LLVM must assume any write can affect any read, which can block its optimizations. Plato's own transformations keep values in scalars where that matters.
+
+## Open questions
+
+- **Reliance on LLVM's optimizer.** Proposed: run LLVM's standard optimizations on the emitted code, with strict float semantics (no fast-math), and trust it as we trust clang. Plato's transformations do what LLVM cannot: algorithms, real-number algebra, data representation. The Rust baseline uses the same optimizer.
+- **Exceptional float values.** The simple model covers finite values with correct rounding. It does not describe infinities, NaN, or negative zero faithfully. The proposed trust claim is "hardware agrees with the model as long as no operation overflows or produces NaN". Lean's convention `x / 0 = 0` also differs from hardware.
+- **Approximating a spec-defined function.** `newton_forward_flat` is defined only by its type. Applying `Limit dt` means approximating inside that type's predicate, then showing that any function satisfying the discretized predicate agrees, at grid times `n * dt`, with the iterated step function. Sketch: define spec-only functions through one generic "some element satisfying `P`" operator, so that the predicate is an ordinary argument and an approximation step can act on it. The existence of a solution stays a hypothesis, as it is in [lj.lean](../lj.lean). Rungs 1 to 3 do not depend on this.
+- **Gradients at singular points.** Lennard-Jones is not differentiable where two particles coincide. Lean defines the gradient there as 0. If the explicit force formula does not agree at such points, the differentiation step needs the precondition that particles are distinct, and that precondition must then hold along a whole trajectory.
+- **Several buffers.** Whether to move from one memory buffer to several separate ones, to help LLVM's optimizer.
+- **Mathlib.** Which version to pin, and how to keep build times tolerable.
+
+## What is trusted
+
+For a compiled function, the trust report lists:
+
+| Item | When |
+|---|---|
+| The Lean kernel | always |
+| Approved approximation rules, with counts and places | when used |
+| Preconditions on inputs | when present |
+| `sorry`s and extra axioms | when present; the goal is none |
+| The LLVM semantics matches real LLVM for the instructions used | always |
+| The printer from the LLVM data type to text, clang, LLVM's optimizer | always |
+| Hardware floats match the float model | float code |
+| The `implemented_by` binding and the foreign-call glue | always |
+| The OS behaves like the `World` model; nothing else touches the files | IO programs |
