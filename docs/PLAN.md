@@ -61,9 +61,9 @@ Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.
 
 **Loops**
 - [x] `Loop.range` over natural numbers and `Loop.rangeU64`, with their basic lemmas (unfolding one iteration, induction over the loop)
-- [ ] `sum_to_loop`, `filtered_sum_to_bounds`
-- [ ] `accumulator_thread`, `hoist_invariant`
-- [ ] `real_to_float` works through loops: the rounding rule applied under a loop binder
+- [x] `sum_to_loop`, `filtered_sum_to_bounds`
+- [x] `accumulator_thread`, `hoist_invariant`
+- [x] `real_to_float` works through loops: the rounding rule applied under a loop binder
 
 **Memory**
 - [ ] `Mem`: a byte array with little-endian reads and writes of `F64` and `UInt64`, and the lemmas relating a read to an earlier write

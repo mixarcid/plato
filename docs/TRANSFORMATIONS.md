@@ -35,7 +35,7 @@ Everything else in this document is proven.
 |---|---|---|---|---|
 | [`inline`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Targeted-Rewriting-with--conv-/) | replaces a call by the body of the called definition; the conv tactic `unfold` | exact | lemma | 1 |
 | [`let_intro`](../Plato/Structure.lean) | names the largest repeated subexpression so it is computed once, repeatedly; the proof is `rfl` | exact | driver | 1 |
-| `hoist_invariant` | moves a `let` that does not depend on the loop variable out of the loop | exact | lemma | 2 |
+| [`hoist_invariant`](../Plato/Loop.lean) | moves the `let`s and the largest real or float subterms of a loop body that do not depend on the loop's variables out of the loop, as `let`s; the proof is `rfl` | exact | driver | 2 |
 | [`rewrite_by`](../Plato/Structure.lean) | replaces an expression by a given equal one, with the equality proven by a supplied tactic (`ring`, `field_simp`, …). The general escape hatch; Mathlib's conv tactic `equals`. | exact | lemma | 1 |
 | `instantiate_spec` | replaces a spec-only function by a given function that satisfies the same type, and re-checks everything that depends on it | exact | driver | 4 |
 
@@ -121,7 +121,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 | `update_in_place` | an array that is replaced by a new version of itself, with the old version not used again, is updated in the same region | exact, given the old version is dead | lemma | 4 |
 | `layout_static` | assigns each array its offset as a function of the problem size | exact | driver | 2 |
 | `aos_to_soa` | stores `x y z x y z …` as three separate arrays | exact | lemma | optional |
-| `discharge_bounds` | proves the in-bounds condition of each memory access from loop bounds and the layout | exact | driver | 2 |
+| [`discharge_bounds`](../Plato/Bounds.lean) | proves the in-bounds condition of each memory access from loop bounds and the layout: unfolds `let`s, adds `c * a + c ≤ c * b` for each product with a bounded index `a < b`, then `omega` | exact | driver | 2 |
 
 ## Lowering to LLVM
 

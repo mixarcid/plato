@@ -3,6 +3,7 @@ import Plato.Certificate
 import Plato.Algebra
 import Plato.Loop
 import Plato.Mem
+import Plato.Bounds
 import Plato.Structure
 import Plato.Session
 import Plato.Round
