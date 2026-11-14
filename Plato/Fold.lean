@@ -1,4 +1,5 @@
 import Plato.Session
+import Plato.Loop
 
 /-!
 The float fold, `plato_fold NAME := PREV` (stage 8c of the trace): after rounding, every rounded
@@ -12,10 +13,11 @@ namespace Plato
 
 open Lean Meta Elab Tactic Command Simp
 
-/-- `const_exact`: a natural-number real literal `n < 2^53` becomes `c.toReal` for the Float64
+/-- `const_exact`: a natural-number real literal `n < 2^53`, including a general `0` or `1`, becomes `c.toReal` for the Float64
 constant `c` with value `n`. Exact; the proof is `Flt.toReal_eq_nat` with side conditions by `decide`. -/
 simproc_decl constExact ((OfNat.ofNat _ : ℝ)) := fun e => do
-  let some n := e.nat? | return .continue
+  let some n := e.nat? <|> (if e.isAppOfArity ``OfNat.ofNat 3 then e.getArg! 1 |>.rawNatLit? else none)
+    | return .continue
   unless n < 2 ^ 53 do return .continue
   let bits := (Float.ofNat n).toBits
   let c := mkApp (mkConst ``F64.ofUInt64) (toExpr bits)
@@ -28,8 +30,14 @@ simproc_decl constExact ((OfNat.ofNat _ : ℝ)) := fun e => do
   let hyps ← forallTelescope (← inferType thm) fun hs _ => hs.mapM fun h => do
     instantiateMVars (← inferType h)
   let pf := mkAppN thm (← hyps.mapM fun h => (mkDecideProof h : MetaM Expr))
-  -- `pf : c.toReal = ↑n`; simp needs `e = c.toReal`, and `↑n` is `e` up to `Nat.cast_ofNat`.
-  let castEq ← mkAppOptM ``Nat.cast_ofNat #[mkConst ``Real, toExpr n, none, none]
+  -- `pf : c.toReal = ↑n`; simp needs `e = c.toReal`, and `↑n` is `e` up to the cast lemmas
+  -- (and the instance, which may come from a general `0` such as an additive monoid's).
+  let castEq ← match n with
+    | 0 => mkAppOptM ``Nat.cast_zero #[mkConst ``Real, none]
+    | 1 => mkAppOptM ``Nat.cast_one #[mkConst ``Real, none]
+    | _ => mkAppOptM ``Nat.cast_ofNat #[mkConst ``Real, toExpr n, none, none]
+  let castEq ← mkExpectedTypeHint castEq
+    (← mkEq (← mkAppOptM ``Nat.cast #[mkConst ``Real, none, toExpr n]) e)
   let pf ← mkEqSymm (← mkEqTrans pf castEq)
   return .done { expr := ← mkAppM ``Flt.toReal #[c], proof? := pf }
 
@@ -42,10 +50,12 @@ def foldTactic : MetaM Syntax :=
 def asToReal? (v : Expr) : Option Expr :=
   if v.isAppOfArity ``Flt.toReal 3 then some v.appArg! else none
 
-/-- Folds a telescope. For a body, returns the float term `F` and a proof of `e = F.toReal`.
-For `fun x => b`, returns `fun x => F` and a proof that `e = fun x => F.toReal`. For
+/-- Folds a term. For a body, returns the float term `F` and a proof of `e = F.toReal`.
+For `fun x => b`, returns `fun x => F` and a proof that `e = fun x => F.toReal`. For a real
 `let x := v; b`, folds `v` to `F.toReal`, binds a float `x' := F`, and continues with `x'.toReal`
-in place of `x`. -/
+in place of `x`; a `let` of another type is kept. For a loop `Loop.range lo hi init body` with a
+real state, folds `init` and the body with its state read as `x.toReal`, and joins them with
+`Loop.range_map`. -/
 partial def foldTele (tac : Syntax) (e : Expr) : TacticM (Expr × Expr) := do
   let fold (v : Expr) : TacticM (Expr × Expr) := do
     let (v', pv) ← match ← convPart tac v with
@@ -54,14 +64,21 @@ partial def foldTele (tac : Syntax) (e : Expr) : TacticM (Expr × Expr) := do
     let some F := asToReal? v'
       | throwError "plato_fold: this does not fold to a float:{indentExpr v'}"
     return (F, pv)
+  let toRealOf (y : Expr) : MetaM Expr := mkAppM ``Flt.toReal #[y]
   match e with
   | .lam n ty b bi =>
     withLocalDecl n bi ty fun x => do
       let (b', pb) ← foldTele tac (b.instantiate1 x)
       return (← mkLambdaFVars #[x] b', ← mkFunExt (← mkLambdaFVars #[x] pb))
   | .letE n ty v b _ =>
+    unless ← isDefEq ty (mkConst ``Real) do
+      -- A let of another type, such as an index: kept, with the body folded under it.
+      return ← withLocalDecl n .default ty fun x => do
+        let (B, pb) ← foldTele tac (b.instantiate1 x)
+        let e' := Expr.letE n ty v (B.abstract #[x]) false
+        let pf ← mkCongrFun (← mkFunExt (← mkLambdaFVars #[x] pb)) v
+        return (e', ← mkExpectedTypeHint pf (← mkEq e (← toRealOf e')))
     let (F, pv) ← fold v
-    let toRealOf (y : Expr) : MetaM Expr := mkAppM ``Flt.toReal #[y]
     withLocalDecl n .default (← inferType F) fun x' => do
       let (B, pb) ← foldTele tac (b.instantiate1 (← toRealOf x'))
       let e' := Expr.letE n (← inferType F) F (B.abstract #[x']) false
@@ -70,7 +87,27 @@ partial def foldTele (tac : Syntax) (e : Expr) : TacticM (Expr × Expr) := do
       let p2 ← mkCongrFun (← mkFunExt (← mkLambdaFVars #[x'] pb)) F
       let pf ← mkEqTrans p1 p2
       return (e', ← mkExpectedTypeHint pf (← mkEq e (← toRealOf e')))
-  | _ => fold e
+  | _ =>
+    if e.isAppOfArity ``Loop.range 5 then
+      let #[_, lo, hi, init, body] := e.getAppArgs | unreachable!
+      let .lam ni ti (.lam na _ _ _) _ := body
+        | throwError "plato_fold: a loop body is not a function of the index and the state"
+      let (A, pinit) ← fold init
+      let fTy ← inferType A
+      let (body', h) ← withLocalDecl ni .default ti fun i => withLocalDecl na .default fTy fun x => do
+        let (B, pb) ← foldTele tac (body.beta #[i, ← toRealOf x])
+        let le ← mkAppM ``LE.le #[lo, i]
+        let lt ← mkAppM ``LT.lt #[i, hi]
+        let h ← withLocalDecl `h₁ .default le fun h₁ => withLocalDecl `h₂ .default lt fun h₂ =>
+          mkLambdaFVars #[i, x, h₁, h₂] pb
+        return (← mkLambdaFVars #[i, x] B, h)
+      let g ← withLocalDecl `y .default fTy fun y => do mkLambdaFVars #[y] (← toRealOf y)
+      let pmap ← mkAppOptM ``Loop.range_map #[mkConst ``Real, fTy, g, lo, hi, A, body, body', h]
+      let pre ← mkCongrArg (← withLocalDecl `a .default (mkConst ``Real) fun a => do
+        mkLambdaFVars #[a] (← mkAppOptM ``Loop.range #[mkConst ``Real, lo, hi, a, body])) pinit
+      let F ← mkAppOptM ``Loop.range #[fTy, lo, hi, A, body']
+      return (F, ← mkExpectedTypeHint (← mkEqTrans pre pmap) (← mkEq e (← toRealOf F)))
+    fold e
 
 /-- `plato_fold NAME := PREV` folds rounded real arithmetic on floats into float arithmetic.
 `NAME` returns a float; `NAME.eq` proves `PREV = fun xs => (NAME xs).toReal`. -/
