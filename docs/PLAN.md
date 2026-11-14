@@ -72,15 +72,15 @@ Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.
 - [x] `discharge_bounds`
 
 **Base and LLVM**
-- [ ] Base extended with `Loop.rangeU64` and `loadF64`
-- [ ] LLVM data type and semantics extended with blocks, `br`, `phi`, `icmp`, integer `add` and `mul`, `getelementptr`, `load`, the memory, and the step budget
-- [ ] `lower_loop`, `lower_load_store`
+- [x] Base extended with `Loop.rangeU64` and `loadF64`
+- [x] LLVM data type and semantics extended with blocks, `br`, `phi`, `icmp`, integer `add` and `mul`, `getelementptr`, `load`, the memory, and the step budget
+- [x] `lower_loop`, `lower_load` (stores come with rung 3)
 
 **Lean boundary**
-- [ ] `F64Array` backed by a `ByteArray`; `Mem.pack` as the `encode` function, with the proof that the packed buffer holds the data
-- [ ] One byte array and scalars cross into native code
+- [x] `F64Array` backed by a `ByteArray`; `Mem.pack` as the `encode` function, with the proof that the packed buffer holds the data
+- [x] One byte array and scalars cross into native code
 
 **Finish**
-- [ ] Rust baseline `lj_u`; results agree bit for bit
-- [ ] Benchmark at the largest size that fits the time budget; within 10% of Rust
-- [ ] [TRACE_lj_U.md](TRACE_lj_U.md) regenerated from the real stages
+- [x] Rust baseline `lj_u`; results agree bit for bit
+- [x] Benchmark at the largest size that fits the time budget; within 10% of Rust
+- [x] [TRACE_lj_U.md](TRACE_lj_U.md) regenerated from the real stages
