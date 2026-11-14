@@ -16,18 +16,21 @@ pub fn lj_pair_u(sigma: f64, eps: f64, x1: f64, y1: f64, z1: f64, x2: f64, y2: f
 
 /// Total Lennard-Jones energy over all pairs `i < j`; `sigma` and `eps` are `n × n` row-major, `pos` is `x y z` per particle.
 pub fn lj_u(n: usize, sigma: &[f64], eps: &[f64], pos: &[f64]) -> f64 {
+    let (sigma, eps, pos) = (&sigma[..n * n], &eps[..n * n], &pos[..3 * n]);
     let mut u = 0.0;
     for i in 0..n {
         let (xi, yi, zi) = (pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
-        for j in i + 1..n {
-            let dx = xi - pos[3 * j];
-            let dy = yi - pos[3 * j + 1];
-            let dz = zi - pos[3 * j + 2];
+        // Slices of row `i` and of the atoms after `i`, so the inner loop has no bounds checks.
+        let row = n * i + i + 1..n * i + n;
+        let pairs = sigma[row.clone()].iter().zip(&eps[row]).zip(pos[3 * (i + 1)..].chunks_exact(3));
+        for ((&s, &e), p) in pairs {
+            let dx = xi - p[0];
+            let dy = yi - p[1];
+            let dz = zi - p[2];
             let r2 = dx * dx + dy * dy + dz * dz;
-            let s = sigma[n * i + j];
             let s2 = s * s / r2;
             let s6 = s2 * s2 * s2;
-            u += 4.0 * eps[n * i + j] * (s6 * s6 - s6);
+            u += 4.0 * e * (s6 * s6 - s6);
         }
     }
     u
