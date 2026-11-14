@@ -3,7 +3,7 @@ import Plato.Mem
 /-!
 `discharge_bounds`: the tactic that proves the bounds a lowering step needs, such as an index
 below an array's length or an address below `2^64`. It unfolds local `let`s, rewrites sizes of
-concatenated arrays, adds `c * a + c ≤ c * b` for each product `c * a` whose factor `a` has a
+concatenated arrays, adds `c * a + c ≤ c * b` for each product `c * a` (in the goal or a hypothesis) whose factor `a` has a
 hypothesis `a < b` (the one nonlinear fact index arithmetic needs), and calls `omega`. See
 `discharge_bounds` in `docs/TRANSFORMATIONS.md`.
 -/
@@ -46,9 +46,14 @@ elab "discharge_bounds" : tactic => do
   replaceMainGoal [g]
   evalTactic (← `(tactic| try simp only [ByteArray.size_append, F64Array.size_val] at *))
   withMainContext do
-    let ty ← instantiateMVars (← (← getMainGoal).getType)
     let lctx ← getLCtx
-    for (c, a) in natProducts ty do
+    -- The products in the goal and in the hypotheses, where `let` equations put them.
+    let mut tys := #[← instantiateMVars (← (← getMainGoal).getType)]
+    for d in lctx do
+      unless d.isImplementationDetail do tys := tys.push (← instantiateMVars d.type)
+    let prods := tys.foldl (init := #[]) fun acc ty =>
+      (natProducts ty).foldl (init := acc) fun acc p => if acc.contains p then acc else acc.push p
+    for (c, a) in prods do
       for d in lctx do
         if d.isImplementationDetail then continue
         let dty ← instantiateMVars d.type

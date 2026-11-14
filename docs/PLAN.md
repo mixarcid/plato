@@ -68,7 +68,7 @@ Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.
 **Memory**
 - [x] `Mem`: a byte array with total little-endian reads of `F64` and `UInt64`, and the lemmas placing a read in a concatenation (writes come with rung 3)
 - [x] `fn_to_mem` for vectors of 3D points and for matrices; each array's offset is the size of the arrays packed before it
-- [ ] `nat_to_u64` for loop counters and address arithmetic
+- [x] `nat_to_u64` for loop counters and address arithmetic
 - [x] `discharge_bounds`
 
 **Base and LLVM**

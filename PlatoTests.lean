@@ -7,5 +7,6 @@ import PlatoTests.LLVM
 import PlatoTests.Loop
 import PlatoTests.Bounds
 import PlatoTests.ToMem
+import PlatoTests.ToU64
 
 /-! Plato tests: modules that must elaborate. This root module imports them all. -/

@@ -1,4 +1,4 @@
-import Plato.Bounds
+import Plato.ToU64
 import Plato.Session
 import Plato.Loop
 
@@ -38,13 +38,6 @@ structure MemPart where
   n : Expr
   off : Option Expr
   deriving Inhabited
-
-/-- Proves `goal` by `discharge_bounds` in the current context, or fails naming the goal. -/
-def proveBound (goal : Expr) : TacticM Expr := do
-  let m ← mkFreshExprMVar goal
-  let gs ← Tactic.run m.mvarId! (evalTactic (← `(tactic| discharge_bounds)))
-  unless gs.isEmpty do throwError "fn_to_mem: could not prove{indentExpr goal}"
-  instantiateMVars m
 
 /-- The distinct `x.get k` subterms of `e`. -/
 partial def getsOf (e : Expr) (acc : Array Expr := #[]) : Array Expr :=

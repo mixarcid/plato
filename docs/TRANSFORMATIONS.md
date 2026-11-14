@@ -108,7 +108,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 | [`Round64`, `Round32`](../Plato/Round.lean) | wraps one real arithmetic result in rounding; `plato_approx … by round64` applies it at every operation, innermost first, one certificate step per place | approximation | driver | 1 |
 | [`real_to_float`](../Plato/Fold.lean) | after rounding, folds each "round of a real operation on float values" into the float operation, which is equal by definition, and turns each `let` into a float, top-down; `plato_fold` | exact | driver | 1 |
 | [`const_exact`](../Plato/Fold.lean) | a natural-number literal below 2^53, such as `4` or `0`, becomes a float constant; the side conditions are proven by `decide` | exact | driver | 1 |
-| `nat_to_u64` | natural-number loop counters and index arithmetic become `UInt64` | exact, given a bound showing nothing overflows | driver | 2 |
+| [`nat_to_u64`](../Plato/ToU64.lean) | each natural-number input `N` becomes `let n := N.toUInt64`; natural-number `let`s, sums, products and `Loop.range` become their `UInt64` versions, and `mem.readF64 a` becomes `mem.loadF64 A` | exact, given each sum and product is below `2 ^ 64`, proven by `discharge_bounds` from the loop bounds and the precondition | driver | 2 |
 | `real_to_int_floor` | `⌊x⌋` for a float-valued `x` becomes a float-to-integer conversion, for cell indices | exact, given `x` in range | lemma | 5 |
 
 ## Data in memory

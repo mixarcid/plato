@@ -15,7 +15,7 @@ plato_stage lj_U.s3 := lj_U.s2 by simp only [norm_sq_expand, PiLp.sub_apply]
 
 plato_stage lj_U.s4 := lj_U.s3 by simp only [powToMul]
 
-plato_restrict lj_U.s5 := lj_U.s4 via fun (N : ℕ) (_h : 16 * N * N + 24 * N < 2 ^ 64)
+plato_restrict lj_U.s5 := lj_U.s4 via fun (N : ℕ) (_h : 16 * (N * N) + 24 * N < 2 ^ 64)
     (σ ε : F64Array (N * N)) (pos : F64Array (3 * N)) =>
   lj_U.s4 N (fun i j => (σ.get (N * ↑i + ↑j)).toReal) (fun i j => (ε.get (N * ↑i + ↑j)).toReal)
     (fun i => !₂[(pos.get (3 * ↑i)).toReal, (pos.get (3 * ↑i + 1)).toReal,
@@ -38,3 +38,4 @@ plato_approx lj_U.s11 := lj_U.s10 by round64
 plato_fold lj_U.s12 := lj_U.s11
 
 plato_stage lj_U.s13 := lj_U.s12 by fn_to_mem
+plato_stage lj_U.s14 := lj_U.s13 by nat_to_u64
