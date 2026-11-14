@@ -164,7 +164,7 @@ plato_approx lj_pair_U.s6 := lj_pair_U.s5 by round64                -- Round64 a
 - **Stage constants** are added as noncomputable definitions with the previous stage's type. Their value is taken from the previous definition, never by unfolding a constant in a tactic. A result with leftover metavariables is an error.
 - **The final stage** is a Base term. The translator turns it into an LLVM program, and the compiled definition and its certificate are formed from it.
 
-Exact steps with preconditions (`∀ x, Pre x → f x = g x`) are added with the first transformation that needs one, in rung 2.
+- **A precondition** is a restriction: `plato_restrict` adds a proof argument, as in `fun N (h : 16 * N * N + 24 * N < 2^64) σ ε pos => PREV N σ ε pos`. Later stages use `h` from their context, and the compiled function takes the proof, so callers state the precondition in the type and a runtime check is the caller's `if h : … then … else …`. No new kind of certificate step is needed.
 
 ### The float model
 
@@ -200,27 +200,30 @@ def Loop.rangeU64 (lo hi : UInt64) (init : S) (body : UInt64 → S → S) : S
 
 **Rules that make Base trivially compilable.**
 
-- **Memory accesses carry in-bounds proofs.** An out-of-bounds read in LLVM is undefined, so the Base read takes a proof that the address is inside the buffer. These proofs are produced when lowering, mostly automatically from loop bounds and the layout.
+- **Memory reads are total; bounds are proven when lowering.** `mem.loadF64 addr` reads eight bytes little-endian, and 0 past the end. An out-of-bounds load in LLVM is undefined, so the LLVM semantics gets stuck on one, and the lowering theorem proves every load in bounds from the loop bounds and the precondition. Base terms carry no proofs, because proofs inside terms block `simp` and `conv` rewriting.
 - **Memory is used linearly.** Each `Mem` value is used at most once after a write, so a write can update the real memory in place. If a term breaks this, the translator fails; it cannot produce wrong code.
 - **No `Nat`, no reals, no functions as data.** Earlier transformations must have removed them.
 
-**The LLVM side.** An LLVM function is a list of basic blocks. Each block is a list of SSA instructions, each defining a register, followed by a terminator. Operands are registers, function arguments, or constants (a float constant is its bit pattern, a `UInt64`). Registers live in a function `Nat → Option Val`. The semantics is an interpreter, structural on a budget of blocks, that gets stuck (`none`) on undefined behavior:
+**The LLVM side.** An LLVM function is a list of basic blocks. Each block is a list of SSA instructions, each defining a register, followed by a terminator. Operands are registers, function arguments, or constants (a float constant is its bit pattern, a `UInt64`). Registers live in a function `Nat → Option Val`. Values are `i1`, `i64` (a `UInt64`), `ptr` (an offset into the one buffer, whose argument is `ptr 0`), `f32` and `f64`. A block starts with its `phi`s, which all read the registers as they were on entry and choose by the block the state came from. Instructions: the float operations, wrapping `add` and `mul` on `i64` (no `nsw`/`nuw` flags), `icmp ult`, `getelementptr i8` without `inbounds`, and `load`, which gets stuck unless all eight bytes are inside the buffer. Terminators: `br`, conditional `br`, `ret`. The semantics is an interpreter, structural on a budget of blocks, that gets stuck (`none`) on undefined behavior:
 
 ```lean
 def LLVM.step   : Func → List Val → State → Option (State ⊕ Val)   -- one whole block
 def LLVM.runFor : Func → List Val → ℕ → State → Option Val           -- structural on fuel
-def LLVM.call (f : Func) (args : List Val) (fuel : ℕ) : Option Val
+def LLVM.call   : Func → Mem → List Val → ℕ → Option Val
+def LLVM.run    : Func → Mem → List Val → Option Val   -- the value returned for some fuel
 ```
 
-A float instruction's result is the model's operation, written `x + y` so it is syntactically the operation in the Base term. A Base term over scalars translates to one block. Its correctness theorem, `LLVM.call p (encode x) fuel = some (g x)`, is proven by `rfl`: the kernel runs the interpreter on symbolic arguments, and the float operations stay unevaluated applications. The translator builds the `Eq.refl` proof itself and hands it to the kernel. Stepping a whole block at a time gives `phi` its LLVM meaning (all read the previous registers); loops, in rung 2, need induction lemmas, one per construct.
+`run` is deterministic because more fuel never changes a returned value. A float instruction's result is the model's operation, written `x + y` so it is syntactically the operation in the Base term. A Base term over scalars translates to one block, and `LLVM.call p mem (encode x) 1 = some (g x)` is proven by `rfl`: the kernel runs the interpreter on symbolic arguments, and the float operations stay unevaluated applications.
+
+Loops are proven with one lemma per construct. Registers are always written as `regsOf l R`: a concrete list `l` of (register, value) pairs over an abstract base `R`. This is syntactically what the interpreter's register updates build, so a block without loads runs from `regsOf l R` to `regsOf (defs ++ l) R` by `rfl`; a load is one rewrite with its bound. `Reaches s b p l` says that from state `s` execution reaches block `b`, coming from `p`, with registers `regsOf l R'` for some base `R'`. The loop lemma `lower_loop`, proven once by induction, says: if the body reaches the latch with the new state for every index in range, then the loop skeleton (a head with `phi`s for the counter and the state, `icmp ult`, the body, a latch that increments) reaches the exit with `Loop.rangeU64 lo hi init body` in the state register. Nested loops apply it again inside the body.
 
 The printer names registers `%r<n>` and arguments `%a<n>`, and emits plain `fadd`/`fsub`/`fmul`/`fdiv`/`fneg` with no fast-math flags, which LLVM defines as IEEE round-to-nearest. Negation is `fneg`, never `fsub 0.0, x`, which differs on zero.
 
 **The native boundary.** `plato_native NAME := STAGE` defines `NAME`, equal to `STAGE` by `rfl`, and binds it with `implemented_by` to a wrapper that calls native code:
 
 - **The runtime** is a small library, `PlatoRuntime`, that imports nothing but Lean core and is precompiled, so the editor can call its C functions. It compiles LLVM text with clang (`-O3 -ffp-contract=off -fno-slp-vectorize`: no fast-math, no flush-to-zero, no contraction, so results match the model bit for bit), caches the shared library by a hash of the text in `~/.cache/plato`, loads it with `dlopen`, and keeps a table from hash to function pointer, so later calls only look up the pointer.
-- **One calling convention.** Plato prints, next to the function, an entry point `void NAME_entry(const i64 *args, i64 *ret)` that reads each argument's bits from the array and writes the result's bits. One C function in the runtime calls any entry point, so the runtime does not grow with each signature. Rung 2 adds a memory buffer argument.
-- **The wrapper** passes each `F64` as its bits and reads the result's bits back into an `F64`.
+- **One calling convention.** Plato prints, next to the function, an entry point `void NAME_entry(const i64 *args, i64 *ret)` that reads each argument's bits from the array and writes the result's bits. One C function in the runtime calls any entry point, so the runtime does not grow with each signature. A function with a memory argument gets the buffer as a third argument, `ptr mem`.
+- **The wrapper** is the last stage's value with `LLVM.run f` replaced by `LLVM.runNative`, which passes each argument's bits and the buffer and decodes the result. Everything around the call, such as packing arrays into the buffer, runs as the ordinary Lean code the proofs are about.
 
 The trusted glue is the runtime (clang invocation, loading, the call), the entry point's argument unpacking, and the wrapper. Calling native code from Lean costs an allocation and an indirect call, which dominates a function as small as `lj_pair_U`; the benchmarks time the native code itself, called from the Rust driver's loop.
 
@@ -230,7 +233,7 @@ The trusted glue is the runtime (clang invocation, loading, the call), the entry
 - **Addresses** are `UInt64` offsets into the one buffer. In LLVM the buffer is a pointer argument and an access is `getelementptr i8, ptr %mem, i64 %addr` followed by `load` or `store`.
 - **Layout is decided by a transformation.** The step that moves data into memory (`fn_to_mem` in [TRANSFORMATIONS.md](TRANSFORMATIONS.md#data-in-memory)) is given, or computes, an offset for each array. An array of `n` values of 8 bytes at offset `off` holds element `k` at `off + 8 * k`. A vector of 3D points is stored as `x y z x y z …`.
 - **No allocator.** All buffers needed by a function are laid out up front as a function of the problem size. Dynamic allocation is added when a rung needs it.
-- **The Lean boundary.** User-facing array types are backed by a `ByteArray`, so that `encode` is cheap. Only scalars and one byte array cross into native code.
+- **The Lean boundary.** `F64Array n` is a `ByteArray` of `8 * n` bytes. `Mem.pack` concatenates a function's arrays into the buffer, and a lemma states where each element lands. Only scalars and one byte array cross into native code. Packing copies the arrays on each call from Lean; the benchmarks time the native code on a packed buffer.
 
 A single buffer means LLVM must assume any write can affect any read, which can block its optimizations. Plato's own transformations keep values in scalars where that matters.
 
