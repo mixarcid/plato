@@ -21,7 +21,8 @@ def letCandidate (s : Expr) : MetaM Bool := do
   if ty.isSort || ty.isForall || (← isProp ty) || (← isClass? ty).isSome then return false
   return true
 
-/-- Counts the occurrences of each `let_intro` candidate in `e`. -/
+/-- Counts the occurrences of each `let_intro` candidate in `e`, in explicit arguments only, so
+that values appearing only in types (such as an array's size) are not named. -/
 def countCandidates (e : Expr) : MetaM (Std.HashMap Expr Nat) := do
   let mut counts : Std.HashMap Expr Nat := {}
   let mut todo := #[e]
@@ -30,7 +31,16 @@ def countCandidates (e : Expr) : MetaM (Std.HashMap Expr Nat) := do
     todo := todo.pop
     if ← letCandidate t then counts := counts.insert t (counts.getD t 0 + 1)
     match t with
-    | .app f a => todo := todo.push f |>.push a
+    | .app .. =>
+      let fn := t.getAppFn
+      let args := t.getAppArgs
+      todo := todo.push fn
+      let explicit ← try
+          let info ← getFunInfoNArgs fn args.size
+          pure (info.paramInfo.map (·.binderInfo.isExplicit))
+        catch _ => pure #[]
+      for i in [:args.size] do
+        if explicit.getD i true then todo := todo.push args[i]!
     | .lam _ d b _ | .forallE _ d b _ => todo := todo.push d |>.push b
     | .letE _ ty v b _ => todo := todo.push ty |>.push v |>.push b
     | .mdata _ b => todo := todo.push b

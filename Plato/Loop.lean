@@ -1,4 +1,5 @@
-import Mathlib
+import Plato.Float
+import Plato.Structure
 
 /-!
 The loop functions of Base: `Loop.range` over natural numbers and `Loop.rangeU64` over `UInt64`,
@@ -147,3 +148,110 @@ theorem range_eq_rangeU64 {lo hi : ℕ} (hlo : lo ≤ hi) (h : hi < 2 ^ 64) (ini
   rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
 
 end Plato.Loop
+
+namespace Plato
+
+open Lean Meta Simp Elab Tactic Conv
+
+/-- Replaces every `↑x` (`Fin.val x`) in `e` by `k`. Returns `none` if `x` is still used another
+way, since the loop index is only a natural number. -/
+def abstractFinVal (e x k : Expr) : Option Expr :=
+  let e' := e.replace fun t => if t.isAppOfArity ``Fin.val 2 && t.appArg! == x then some k else none
+  if e'.containsFVar x.fvarId! then none else some e'
+
+/-- `sum_to_loop` and `filtered_sum_to_bounds` as one simproc: a sum `∑ i : Fin N, t` or
+`∑ j with i < j, t` whose term uses its index only as `↑i` becomes a `Loop.range` with an
+accumulator. Exact. The lemmas take the term as a function of `↑i`, which `simp` cannot find by
+matching, so the simproc abstracts it. -/
+simproc_decl sumToLoop (Finset.sum _ _) := fun e => do
+  let_expr Finset.sum ι M inst s f := e | return .continue
+  let_expr Fin N := ι | return .continue
+  let .lam n _ _ _ := f | return .continue
+  let g? ← withLocalDecl n .default ι fun x => withLocalDecl `k .default (mkConst ``Nat) fun k => do
+    let some b := abstractFinVal (f.beta #[x]) x k | return none
+    return some (← mkLambdaFVars #[k] b)
+  let some g := g? | return .continue
+  let pf ← if s.isAppOfArity ``Finset.univ 2 then
+      mkAppOptM ``Loop.sum_to_loop #[M, inst, N, g]
+    else
+      let_expr Finset.filter _ p _ t := s | return .continue
+      unless t.isAppOfArity ``Finset.univ 2 do return .continue
+      let .lam _ _ (.app (.app lt i) (.bvar 0)) _ := p | return .continue
+      unless lt.isAppOf ``LT.lt && !i.hasLooseBVars do return .continue
+      mkAppOptM ``Loop.filtered_sum_to_bounds #[M, inst, N, i, g]
+  let some (_, _, rhs) := (← inferType pf).eq? | return .continue
+  return .visit { expr := ← Core.betaReduce rhs, proof? := ← mkExpectedTypeHint pf (← mkEq e rhs) }
+
+/-- Whether `e` is a value of a real or float type. -/
+def isNumValue (e : Expr) : MetaM Bool := do
+  let ty ← whnfR (← inferType e)
+  return ty == mkConst ``Real || ty.isAppOfArity ``Flt 2
+
+/-- `hoist_invariant` on one loop `Loop.range lo hi init body`: the `let`s at the top of the body
+whose values do not depend on the loop's variables, and then the largest real or float subterms
+that do not, become `let`s outside the loop. -/
+partial def hoistOne (S lo hi init body : Expr) : MetaM Expr := do
+  let .lam n₁ t₁ (.lam n₂ t₂ _ _) _ := body | return mkAppN (mkConst ``Loop.range [← getDecLevel S]) #[S, lo, hi, init, body]
+  withLocalDecl n₁ .default t₁ fun j => withLocalDecl n₂ .default t₂ fun acc => do
+    let rec go (b : Expr) (kept hoisted : Array Expr) : MetaM Expr := do
+      match b with
+      | .letE n ty v b' _ =>
+        withLetDecl n ty v fun x => do
+          let local_ := #[j, acc] ++ kept
+          if local_.any (fun y => v.containsFVar y.fvarId!) then go (b'.instantiate1 x) (kept.push x) hoisted
+          else go (b'.instantiate1 x) kept (hoisted.push x)
+      | _ =>
+        let inner ← mkLetFVars kept b
+        -- The largest invariant real or float subterms, in order of appearance.
+        let cands ← IO.mkRef (#[] : Array Expr)
+        let rec find (t : Expr) : MetaM Unit := do
+          -- Nested, since `(← …)` in a condition runs before the condition is tested.
+          if !t.hasLooseBVars && !t.containsFVar j.fvarId! && !t.containsFVar acc.fvarId! then
+            if (← Plato.letCandidate t) then
+              if (← isNumValue t) then
+                unless (← cands.get).contains t do cands.modify (·.push t)
+                return
+          match t with
+          | .app f a => find f; find a
+          | .lam _ _ b _ | .letE _ _ _ b _ => find b
+          | .mdata _ b => find b
+          | _ => pure ()
+        let rec findLets (t : Expr) : MetaM Unit := do
+          match t with
+          | .letE _ _ v b _ => find v; findLets b
+          | _ => find t
+        findLets inner
+        let rec bind (cs : List Expr) (k : Nat) (vars : Array Expr) (inner : Expr) : MetaM Expr := do
+          match cs with
+          | [] =>
+            let loop := mkAppN (mkConst ``Loop.range [← getDecLevel S])
+              #[S, lo, hi, init, ← mkLambdaFVars #[j, acc] inner]
+            mkLetFVars (hoisted ++ vars) loop
+          | c :: rest =>
+            withLetDecl (.mkSimple s!"c{k}") (← inferType c) c fun x =>
+              bind rest (k + 1) (vars.push x) (inner.replace fun t => if t == c then some x else none)
+        bind (← cands.get).toList 0 #[] inner
+    go (body.beta #[j, acc]) #[] #[]
+
+/-- Applies `hoistOne` to every `Loop.range` in `e`, inner loops first. -/
+partial def hoistAll (e : Expr) : MetaM Expr := do
+  match e with
+  | .lam n ty b bi =>
+    withLocalDecl n bi ty fun x => do mkLambdaFVars #[x] (← hoistAll (b.instantiate1 x))
+  | .letE n ty v b _ =>
+    let v ← hoistAll v
+    withLetDecl n ty v fun x => do mkLetFVars #[x] (← hoistAll (b.instantiate1 x))
+  | .mdata _ b => hoistAll b
+  | .app .. =>
+    let args ← e.getAppArgs.mapM hoistAll
+    if e.isAppOfArity ``Loop.range 5 then hoistOne args[0]! args[1]! args[2]! args[3]! args[4]!
+    else return mkAppN e.getAppFn args
+  | _ => return e
+
+/-- `hoist_invariant`: in every loop, the `let`s and the largest real or float subterms of the
+body that do not depend on the loop's variables are computed once, before the loop. The result
+is equal by zeta reduction, so the proof is `rfl`. Exact. -/
+elab "hoist_invariant" : conv => do
+  changeLhs (← hoistAll (← instantiateMVars (← getLhs)))
+
+end Plato

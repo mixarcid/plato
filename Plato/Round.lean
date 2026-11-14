@@ -47,21 +47,39 @@ partial def replaceFirstOp (f : Expr → Array Expr → MetaM Expr) (e : Expr)
   | .mdata _ b => replaceFirstOp f b scope underRnd
   | _ => return none
 
-/-- The tuple type, tuple value and projections for a list of variables: `Unit` for none, the
-variable's own type for one, nested pairs otherwise. -/
+/-- The tuple type and value for a list of variables: `Unit` for none, the variable's own type for
+one, and dependent pairs otherwise, since a variable's type may mention an earlier one (as
+`F64Array (3 * N)` mentions `N`). -/
 def tupleOf (vars : List Expr) : MetaM (Expr × Expr) := do
   match vars with
   | [] => return (mkConst ``Unit, mkConst ``Unit.unit)
   | [v] => return (← inferType v, v)
   | v :: rest =>
     let (ty, val) ← tupleOf rest
-    return (← mkAppM ``Prod #[← inferType v, ty], ← mkAppM ``Prod.mk #[v, val])
+    let fam ← mkLambdaFVars #[v] ty
+    let sigma ← mkAppM ``Sigma #[fam]
+    return (sigma, ← mkAppOptM ``Sigma.mk #[none, fam, v, val])
 
 /-- The components of `g`, a value of the tuple type for `n` variables. -/
 def projections (g : Expr) : Nat → MetaM (List Expr)
   | 0 => return []
   | 1 => return [g]
-  | n + 1 => do return (← mkAppM ``Prod.fst #[g]) :: (← projections (← mkAppM ``Prod.snd #[g]) n)
+  | n + 1 => do return (← mkAppM ``Sigma.fst #[g]) :: (← projections (← mkAppM ``Sigma.snd #[g]) n)
+
+/-- The variables of `scope` that `s` uses, with the variables their types use, in scope order. -/
+def usedVars (scope : Array Expr) (s : Expr) : MetaM (List Expr) := do
+  let mut used := scope.filter fun v => s.containsFVar v.fvarId!
+  let mut changed := true
+  while changed do
+    changed := false
+    for v in scope do
+      unless used.contains v do
+        for u in used do
+          if (← inferType u).containsFVar v.fvarId! then
+            used := used.push v
+            changed := true
+            break
+  return (scope.filter used.contains).toList
 
 /-- One rounding step on `before`. Returns the term after it and the step as a `Cert` value
 `Cert before after`, or `none` when every operation is already rounded. -/
@@ -70,7 +88,7 @@ def roundStep (rule : Name) (e m : Nat) (before : Expr) : MetaM (Option (Expr ×
   -- Pass 1: the place, its scope, and `lhs`, `rhs` as closed functions of the scope tuple.
   let found ← IO.mkRef (none : Option (Expr × Expr × Expr × String × Nat))
   let some _ ← replaceFirstOp (e := before) fun s scope => do
-      let used := scope.toList.filter fun v => s.containsFVar v.fvarId!
+      let used ← usedVars scope s
       let (γ, _) ← tupleOf used
       let lhs ← withLocalDecl `g .default γ fun g => do
         mkLambdaFVars #[g] (s.replaceFVars used.toArray (← projections g used.length).toArray)
@@ -84,8 +102,7 @@ def roundStep (rule : Name) (e m : Nat) (before : Expr) : MetaM (Option (Expr ×
   -- Pass 2: the context, with a hole `L` applied to the scope tuple.
   let ctx ← withLocalDecl `L .default (← mkArrow γ (mkConst ``Real)) fun L => do
     let some body ← replaceFirstOp (e := before) fun s scope => do
-        let used := scope.toList.filter fun v => s.containsFVar v.fvarId!
-        return mkApp L (← tupleOf used).2
+        return mkApp L (← tupleOf (← usedVars scope s)).2
       | throwError "plato: round64 lost its place"
     mkLambdaFVars #[L] body
   -- Pass 3: the term after the step.

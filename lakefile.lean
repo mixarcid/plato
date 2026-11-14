@@ -13,7 +13,7 @@ require mathlib from git "https://github.com/leanprover-community/mathlib4" @ "v
 
 @[default_target] lean_lib Examples where
   srcDir := "examples"
-  roots := #[`lj, `lj_pair_U]
+  roots := #[`lj, `lj_pair_U, `lj_U]
 
 /-- The C half of the JIT runtime. -/
 target platoRuntime.o pkg : FilePath := do
