@@ -60,7 +60,7 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.md), within 10% of the Rust baseline and agreeing with it bit for bit.
 
 **Loops**
-- [ ] `Loop.range` over natural numbers and `Loop.rangeU64`, with their basic lemmas (unfolding one iteration, induction over the loop)
+- [x] `Loop.range` over natural numbers and `Loop.rangeU64`, with their basic lemmas (unfolding one iteration, induction over the loop)
 - [ ] `sum_to_loop`, `filtered_sum_to_bounds`
 - [ ] `accumulator_thread`, `hoist_invariant`
 - [ ] `real_to_float` works through loops: the rounding rule applied under a loop binder

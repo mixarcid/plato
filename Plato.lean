@@ -1,6 +1,7 @@
 import Plato.Float
 import Plato.Certificate
 import Plato.Algebra
+import Plato.Loop
 import Plato.Structure
 import Plato.Session
 import Plato.Round

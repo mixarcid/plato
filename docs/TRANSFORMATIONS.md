@@ -80,9 +80,9 @@ Which integrator results depends only on which variants of `deriv_as_limit` and 
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `sum_to_loop` | a finite sum over `Fin N` becomes a loop from 0 to `N` with an accumulator | exact | lemma | 2 |
-| `filtered_sum_to_bounds` | a sum over `j` with `i < j` becomes a loop from `i + 1` to `N`, with no test in the body | exact | lemma | 2 |
-| `accumulator_thread` | an inner loop that sums from 0 and is then added to an outer accumulator instead starts from the outer accumulator | exact (over ℝ) | lemma | 2 |
+| [`sum_to_loop`](../Plato/Loop.lean) | a finite sum over `Fin N` becomes a loop from 0 to `N` with an accumulator | exact | lemma | 2 |
+| [`filtered_sum_to_bounds`](../Plato/Loop.lean) | a sum over `j` with `i < j` becomes a loop from `i + 1` to `N`, with no test in the body | exact | lemma | 2 |
+| [`accumulator_thread`](../Plato/Loop.lean) | an inner loop that sums from 0 and is then added to an outer accumulator instead starts from the outer accumulator | exact (over ℝ) | lemma | 2 |
 | `loop_fusion` | two loops over the same range become one | exact, given the second does not read what the first writes at later indices | lemma | 3 |
 | `filter_superset` | a sum over the elements of a set that pass a test becomes a sum over any smaller candidate set that still contains all passing elements | exact, given the containment proof | lemma | 5 |
 | `sum_split_accumulators` | one accumulator becomes several that are combined at the end, which lets the sum use vector instructions | exact (over ℝ) | lemma | optional |
