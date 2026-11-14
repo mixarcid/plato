@@ -1,15 +1,26 @@
 import Plato.Session
-import Plato.LLVM.Semantics
+import Plato.ToU64
+import Plato.LLVM.Exec
 import Plato.LLVM.Print
 import PlatoRuntime
 
 /-!
-The translator from Base to LLVM, `plato_lower NAME := PREV as "symbol"`, for straight-line
-Base terms over Float64: a function of `F64` arguments whose body is `let`s of float operations,
-constants and variables. The result is one block. The stage `NAME` calls the LLVM program
-through the semantics, and `NAME.eq : PREV = NAME` is checked by the kernel running the
-interpreter on symbolic arguments. Also `plato_native`, which makes a lowered stage callable
-through the JIT runtime.
+The translator from Base to LLVM, `plato_lower NAME := PREV as "symbol"`, and `plato_native`,
+which makes a lowered stage callable through the JIT runtime.
+
+The body of `PREV` starts with *wrapper* `let`s, which prepare the arguments in ordinary Lean:
+the buffer `Mem.pack …` and `UInt64` sizes such as `N.toUInt64`. A Base term follows: `let`s of
+scalar operations and loads, ending in a value or a `Loop.rangeU64`, whose body has the same
+shape. The translator emits one LLVM function for the Base term. Its parameters are the scalar
+inputs, the scalar wrapper `let`s, and the buffer pointer.
+
+Each loop header carries, as `phi`s, every value that its body or its continuation reads. A block
+therefore reads only registers set since the last header, and the kernel checks each block by
+running the semantics on symbolic values. `exec_loop` covers each loop, and `discharge_bounds`
+proves each load inside the buffer.
+
+The translator runs twice over the term. The first pass emits the function `NAME.llvm`. The
+second pass repeats the same steps and builds the proof `NAME.eq : PREV = NAME`.
 -/
 
 namespace Plato.LLVM
@@ -21,64 +32,611 @@ def resultF64 : Option Val → F64
   | some (.f64 x) => x
   | _ => ⟨0⟩
 
-/-- The translator's state: the instructions emitted so far, each with its register. -/
-abbrev LowerM := StateT (Array (Nat × Inst)) MetaM
+/-- The counter, read as a natural number, is at least the value of the loop's lower bound. -/
+theorem le_toNat_of {lo i : UInt64} {a : ℕ} (h : lo ≤ i) (ha : a = lo.toNat) : a ≤ i.toNat :=
+  ha ▸ UInt64.le_iff_toNat_le.mp h
 
-/-- Emits an instruction into a fresh register and returns it as an operand. -/
-def emit (i : Inst) : LowerM Operand := do
-  let r := (← get).size
-  modify (·.push (r, i))
+/-- The counter, read as a natural number, is below the value of the loop's upper bound. -/
+theorem lt_toNat_of {i hi : UInt64} {b : ℕ} (h : i < hi) (hb : b = hi.toNat) : i.toNat < b :=
+  hb ▸ UInt64.lt_iff_toNat_lt.mp h
+
+/-- A load's bound, from the bound on its address's natural-number value. -/
+theorem load_bound {A : UInt64} {a : ℕ} {m : Mem} (ha : a = A.toNat) (h : a + 8 ≤ m.size) :
+    A.toNat + 8 ≤ m.size :=
+  ha ▸ h
+
+/-! Terms for the proofs, built directly so nothing is elaborated or unified. -/
+
+/-- `Val`. -/
+def valT : Expr := mkConst ``Val
+
+/-- `Option Val`. -/
+def optValT : Expr := mkApp (mkConst ``Option [0]) valT
+
+/-- `State`. -/
+def stateT : Expr := mkConst ``State
+
+/-- `Nat × Val`, an entry of the `phi` values. -/
+def entryT : Expr := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) valT
+
+/-- `List (Nat × Val)`, the type of `phi` values. -/
+def assignT : Expr := mkApp (mkConst ``List [0]) entryT
+
+/-- `some v : Option ty`, for `ty : Type`. -/
+def someE (ty v : Expr) : Expr := mkApp2 (mkConst ``Option.some [0]) ty v
+
+/-- `Option ty`, for `ty : Type`. -/
+def optE (ty : Expr) : Expr := mkApp (mkConst ``Option [0]) ty
+
+/-- `p`, checked by the kernel against `ty`. -/
+def hint (p ty : Expr) : Expr := mkApp2 (mkConst ``id [0]) ty p
+
+/-- The proof by `rfl` of an equation `@Eq.{u} T a b`, checked by the kernel. -/
+def rflFor (eq : Expr) : MetaM Expr := do
+  let .const ``Eq [u] := eq.getAppFn | throwError "plato_lower: not an equation:{indentExpr eq}"
+  let #[t, a, _] := eq.getAppArgs | throwError "plato_lower: not an equation:{indentExpr eq}"
+  return hint (mkApp2 (mkConst ``Eq.refl [u]) t a) eq
+
+/-- `a = b`, in a type `t : Type`. -/
+def eqE (t a b : Expr) : Expr := mkApp3 (mkConst ``Eq [1]) t a b
+
+/-- `⟨cur, prev, regs⟩`. -/
+def mkState (cur prev : Nat) (regs : Expr) : Expr :=
+  mkApp3 (mkConst ``State.mk) (mkNatLit cur) (mkNatLit prev) regs
+
+/-- `regs.set d v`. -/
+def setE (regs : Expr) (d : Nat) (v : Expr) : Expr := mkApp3 (mkConst ``Regs.set) regs (mkNatLit d) v
+
+/-- The `Val` holding a term of LLVM type `ty`. -/
+def mkVal (ty : Ty) (e : Expr) : Expr :=
+  match ty with
+  | .f64 => mkApp (mkConst ``Val.f64) e
+  | .i64 => mkApp (mkConst ``Val.i64) e
+  | .ptr => mkApp (mkConst ``Val.ptr) e
+  | .i1 => mkApp (mkConst ``Val.i1) e
+  | .f32 => mkApp (mkConst ``Val.f32) e
+
+/-- `State ⊕ Val`, what a step returns. -/
+def stepResT : Expr := mkApp2 (mkConst ``Sum [0, 0]) stateT valT
+
+/-- `.inl t : State ⊕ Val`. -/
+def inlE (t : Expr) : Expr := mkApp3 (mkConst ``Sum.inl [0, 0]) stateT valT t
+
+/-- `.inr v : State ⊕ Val`. -/
+def inrE (v : Expr) : Expr := mkApp3 (mkConst ``Sum.inr [0, 0]) stateT valT v
+
+/-- `Exec f mem args s t`. -/
+def execE (f mem args s t : Expr) : Expr := mkAppN (mkConst ``Exec) #[f, mem, args, s, t]
+
+/-- `evalPhis args prev regs phis = some vs`. -/
+def phisEqE (args : Expr) (prev : Nat) (regs phis vs : Expr) : Expr :=
+  eqE (optE assignT) (mkApp4 (mkConst ``evalPhis) args (mkNatLit prev) regs phis) (someE assignT vs)
+
+/-- The LLVM type of a Base term's type. -/
+def tyOf (t : Expr) : MetaM Ty := do
+  if ← isDefEq t (mkConst ``F64) then return .f64
+  if ← isDefEq t (mkConst ``UInt64) then return .i64
+  throwError "plato_lower: no LLVM type for{indentExpr t}"
+
+/-- `2 ^ 64`. -/
+def twoPow64 : MetaM Expr := mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 64]
+
+/-! The translator. -/
+
+/-- The proof pass's call: the function, the buffer and the arguments. -/
+structure ProofEnv where
+  f : Expr
+  mem : Expr
+  args : Expr
+
+/-- What the translator reads. -/
+structure Ctx where
+  /-- The Base terms passed as arguments, with their operands. -/
+  argOps : Array (Expr × Operand)
+  /-- The buffer. -/
+  mem : Expr
+  /-- The index of the pointer argument. -/
+  bufArg : Nat
+  /-- `UInt64` terms `A` with a natural-number value `a` and a proof of `a = A.toNat`. -/
+  natVals : Array (Expr × Expr × Expr)
+  /-- Proof pass only: the call. -/
+  env : Option ProofEnv := none
+  /-- Proof pass only: the goal of the whole function. -/
+  topGoal : Expr := default
+  /-- Proof pass only: the first pass's blocks. -/
+  blocks : Array Block := #[]
+  /-- Proof pass only: the first pass's loop latches. -/
+  latches : Array Nat := #[]
+
+/-- A loop being translated. -/
+structure LoopInfo where
+  /-- The header, body and exit blocks, and the block before the loop. -/
+  H : Nat
+  B : Nat
+  X : Nat
+  P : Nat
+  /-- The counter, state and comparison registers. -/
+  ri : Nat
+  rs : Nat
+  rc : Nat
+  /-- The carried values: the Base term, its `phi` register, its operand before the loop, and
+  its type. -/
+  carried : Array (Expr × Nat × Operand × Ty)
+  /-- The operands of the bounds and initial state. -/
+  oLo : Operand
+  oInit : Operand
+  oHi : Operand
+  /-- The counter and state variables of the body. -/
+  counter : Expr
+  state : Expr
+  /-- Proof pass: the loop's `asg`, its body, the body's start state, and the latch goal. -/
+  asg : Expr := default
+  body : Expr := default
+  start : Expr := default
+  goal : Expr := default
+  deriving Inhabited
+
+/-- What happens to a region's value: it is returned, or it is the new state at the latch of
+loop `k`. -/
+inductive Cont where
+  | ret
+  | latch (k : Nat)
+
+/-- The translator's state. -/
+structure LState where
+  blocks : Array Block := #[]
+  /-- The block being emitted, the block it was entered from, and its instructions. -/
+  cur : Nat := 0
+  prev : Nat := 0
+  insts : Array (Nat × Inst) := #[]
+  nextReg : Nat := 0
+  /-- Base terms held in registers set since the last header, with their types. -/
+  known : Array (Expr × Nat × Ty) := #[]
+  loops : Array LoopInfo := #[]
+  latches : Array Nat := #[]
+  /-- Proof pass: each instruction's value and the proof of its evaluation. -/
+  vals : Array Expr := #[]
+  pfs : Array Expr := #[]
+  /-- Proof pass: the registers on entry to the current block, the region's start state, and a
+  proof of `Exec start ⟨cur, prev, curRegs⟩`. -/
+  curRegs : Expr := default
+  start : Expr := default
+  pre : Expr := default
+
+/-- The translator's monad. -/
+abbrev LowerM := ReaderT Ctx (StateT LState Term.TermElabM)
+
+/-- The proof environment, in the proof pass. -/
+def proofEnv? : LowerM (Option ProofEnv) := return (← read).env
+
+/-- A fresh register. -/
+def newReg : LowerM Nat := modifyGet fun s => (s.nextReg, { s with nextReg := s.nextReg + 1 })
+
+/-- A fresh block, finished later. -/
+def newBlock : LowerM Nat :=
+  modifyGet fun s => (s.blocks.size, { s with blocks := s.blocks.push { insts := [], term := .br 0 } })
+
+/-- The registers after the instructions emitted so far in the current block. -/
+def regsNow : LowerM Expr := do
+  let s ← get
+  let mut regs := s.curRegs
+  for k in [0:s.vals.size] do
+    regs := setE regs s.insts[k]!.1 s.vals[k]!
+  return regs
+
+/-- Emits `i` into a fresh register holding `val`, recording the Base term `e` it computes. In the
+proof pass, `pf` proves its evaluation from the registers before it. -/
+def emit (i : Inst) (ty : Ty) (e : Option Expr) (val : Expr) (pf : Expr → LowerM Expr) :
+    LowerM Operand := do
+  let r ← newReg
+  if (← proofEnv?).isSome then
+    let p ← pf (← regsNow)
+    modify fun s => { s with vals := s.vals.push val, pfs := s.pfs.push p }
+  modify fun s => { s with insts := s.insts.push (r, i) }
+  if let some e := e then modify fun s => { s with known := s.known.push (e, r, ty) }
   return .reg r
+
+/-- The proof by `rfl` that `i` evaluates to `val` from `regs`. -/
+def evalRfl (i : Inst) (val regs : Expr) : LowerM Expr := do
+  let some env ← proofEnv? | return default
+  rflFor (eqE optValT (mkApp4 (mkConst ``Inst.eval) env.mem env.args regs (toExpr i)) (someE valT val))
+
+/-- The natural-number value `a` of a `UInt64` term `A` with a proof of `a = A.toNat`. Sums and
+products are proven below `2 ^ 64`; other terms are their own `toNat`. -/
+partial def natOfU64 (e : Expr) : LowerM (Expr × Expr) := do
+  if let some (_, a, p) := (← read).natVals.find? (·.1 == e) then return (a, p)
+  let toNat := mkApp (mkConst ``UInt64.toNat) e
+  let self : LowerM (Expr × Expr) := return (toNat, ← rflFor (eqE (mkConst ``Nat) toNat toNat))
+  match e.getAppFnArgs with
+  | (``OfNat.ofNat, #[_, n, _]) =>
+    let some k := n.rawNatLit? | self
+    return (mkNatLit k, ← rflFor (eqE (mkConst ``Nat) (mkNatLit k) toNat))
+  | (``HAdd.hAdd, #[_, _, _, _, a, b]) | (``HMul.hMul, #[_, _, _, _, a, b]) =>
+    let isAdd := e.isAppOf ``HAdd.hAdd
+    let (x, px) ← natOfU64 a
+    let (y, py) ← natOfU64 b
+    let v ← mkAppM (if isAdd then ``HAdd.hAdd else ``HMul.hMul) #[x, y]
+    let h ← proveBound (← mkAppM ``LT.lt #[v, ← twoPow64])
+    return (v, ← mkAppM (if isAdd then ``add_eq_toNat else ``mul_eq_toNat) #[px, py, h])
+  | _ => self
+
+/-- The proof that a load at `A` is inside the buffer. -/
+def loadBound (A : Expr) : LowerM Expr := do
+  let (a, pa) ← natOfU64 A
+  let mem := (← read).mem
+  let h ← proveBound (← mkAppM ``LE.le #[← mkAppM ``HAdd.hAdd #[a, mkNatLit 8],
+    mkApp (mkConst ``ByteArray.size) mem])
+  return mkAppN (mkConst ``load_bound) #[A, a, mem, pa, h]
 
 /-- The binary float operations of Base, by the head of the arithmetic notation. -/
 def binOps : List (Name × FOp) :=
   [(``HAdd.hAdd, .fadd), (``HSub.hSub, .fsub), (``HMul.hMul, .fmul), (``HDiv.hDiv, .fdiv)]
 
-/-- Translates a Base term over Float64 to instructions, returning the operand holding its
-value. `vars` maps the variables in scope to operands. Fails on the first construct that is not
-straight-line Base. -/
-partial def lowerExpr (vars : Std.HashMap FVarId Operand) (e : Expr) : LowerM Operand := do
-  let notBase {α} : LowerM α :=
-    throwError "plato_lower: not a straight-line Base term over Float64:{indentExpr e}"
+/-- Translates a scalar Base term and returns its operand, reusing a term already computed since
+the last header. Fails on the first construct that is not Base. -/
+partial def lowerExpr (e : Expr) : LowerM Operand := do
+  if let some (_, o) := (← read).argOps.find? (·.1 == e) then return o
+  if let some (_, r, _) := (← get).known.find? (·.1 == e) then return .reg r
+  let notBase {α} : LowerM α := throwError "plato_lower: not a Base term:{indentExpr e}"
+  let args := e.getAppArgs
+  let .const fn _ := e.getAppFn | notBase
+  if fn == ``F64.ofUInt64 && args.size == 1 then
+    let some n := (← instantiateMVars args[0]!).getAppArgs[1]?.bind (·.rawNatLit?) | notBase
+    return .cF64 n.toUInt64
+  if fn == ``OfNat.ofNat && args.size == 3 && args[0]!.isConstOf ``UInt64 then
+    let some n := args[1]!.rawNatLit? | notBase
+    return .cI64 n.toUInt64
+  let ty ← tyOf (← inferType e)
+  if let some (_, op) := binOps.find? (·.1 == fn) then
+    unless args.size == 6 do notBase
+    let a ← lowerExpr args[4]!
+    let b ← lowerExpr args[5]!
+    let i ← match ty, op with
+      | .f64, _ => pure (Inst.fbin op .f64 a b)
+      | .i64, .fadd => pure (.ibin .add a b)
+      | .i64, .fmul => pure (.ibin .mul a b)
+      | _, _ => notBase
+    return ← emit i ty e (mkVal ty e) (evalRfl i (mkVal ty e))
+  if fn == ``Neg.neg && args.size == 3 && ty == .f64 then
+    let i := Inst.fneg .f64 (← lowerExpr args[2]!)
+    return ← emit i ty e (mkVal ty e) (evalRfl i (mkVal ty e))
+  if fn == ``Mem.loadF64 && args.size == 2 && args[0]! == (← read).mem then
+    let A := args[1]!
+    let a ← lowerExpr A
+    let addr := mkVal .ptr (← mkAppM ``HAdd.hAdd #[← mkNumeral (mkConst ``UInt64) 0, A])
+    let gi := Inst.gep (.arg (← read).bufArg) a
+    let p ← emit gi .ptr none addr (evalRfl gi addr)
+    let li := Inst.loadF64 p
+    return ← emit li .f64 e (mkVal .f64 e) fun regs => do
+      let some env ← proofEnv? | return default
+      let hp ← rflFor (eqE optValT (mkApp3 (mkConst ``Operand.eval) env.args regs (toExpr p))
+        (someE valT addr))
+      return mkAppN (mkConst ``eval_loadF64) #[env.mem, env.args, toExpr p, regs, A, hp, ← loadBound A]
+  notBase
+
+/-- Proof pass: the proof that `insts` run from `regs`, with the recorded values and evaluation
+proofs, give the registers after them. -/
+def runInstsProof (env : ProofEnv) (insts : List (Nat × Inst)) (vals pfs : List Expr)
+    (regs : Expr) : MetaM Expr := do
+  let optRegs := optE (mkConst ``Regs)
+  let run (l : List (Nat × Inst)) (r : Expr) := mkApp4 (mkConst ``runInsts) env.mem env.args (toExpr l) r
+  match insts, vals, pfs with
+  | (d, i) :: rest, v :: vs, p :: ps =>
+    let regs' := setE regs d v
+    let tail ← runInstsProof env rest vs ps regs'
+    let final := (← inferType tail).appArg!
+    let head := mkAppN (mkConst ``runInsts_cons) #[env.mem, env.args, mkNatLit d, toExpr i,
+      toExpr rest, regs, v, p]
+    return mkAppN (mkConst ``Eq.trans [1]) #[optRegs, run ((d, i) :: rest) regs, run rest regs', final,
+      head, tail]
+  | _, _, _ => rflFor (eqE optRegs (run [] regs) (someE (mkConst ``Regs) regs))
+
+/-- Finishes the current block with terminator `t`. Returns the block and the registers after
+its instructions. -/
+def closeBlock (t : Term) : LowerM (Block × Expr) := do
+  let s ← get
+  let b : Block := { insts := s.insts.toList, term := t }
+  let regs ← regsNow
+  set { s with blocks := s.blocks.set! s.cur b }
+  return (b, regs)
+
+/-- Proof pass: the proof that the current block `b` steps to `some res`. -/
+def stepProof (b : Block) (res : Expr) : LowerM Expr := do
+  let some env ← proofEnv? | return default
+  let s ← get
+  let st := mkState s.cur s.prev s.curRegs
+  let regs ← regsNow
+  let pfn := mkAppN (mkConst ``step_of) #[env.f, env.mem, env.args, st, toExpr b,
+    mkApp (mkConst ``List.nil [0]) entryT, regs]
+  let .forallE _ hbTy (.forallE _ hphiTy (.forallE _ hinsTy _ _) _) _ ← inferType pfn
+    | throwError "plato_lower: unexpected type of step_of"
+  let hins ← runInstsProof env s.insts.toList s.vals.toList s.pfs.toList s.curRegs
+  let p := mkApp3 pfn (← rflFor hbTy) (← rflFor hphiTy) (hint hins hinsTy)
+  return hint p (eqE (optE stepResT) (mkApp4 (mkConst ``step) env.f env.mem env.args st) (someE stepResT res))
+
+/-- Proof pass: the region's execution extended by the current block's step `hstep` to `next`. -/
+def extendPre (hstep next : Expr) : LowerM Expr := do
+  let some env ← proofEnv? | return default
+  let s ← get
+  let st := mkState s.cur s.prev s.curRegs
+  let single := mkAppN (mkConst ``Exec.single) #[env.f, env.mem, env.args, st, next, hstep]
+  return mkAppN (mkConst ``Exec.trans) #[env.f, env.mem, env.args, s.start, st, next, s.pre, single]
+
+/-- The goal of a region with continuation `cont`. -/
+def contGoal : Cont → LowerM Expr
+  | .ret => return (← read).topGoal
+  | .latch k => return (← get).loops[k]!.goal
+
+/-- Ends a region whose value `v` of type `ty` is in operand `o`: returns it, or jumps to the
+latch of its loop. In the proof pass, returns the proof of the region's goal. -/
+def finishRegion (o : Operand) (ty : Ty) (v : Expr) : Cont → LowerM Expr
+  | .ret => do
+    let (b, _) ← closeBlock (.ret ty o)
+    let some env ← proofEnv? | return default
+    let s ← get
+    let hret ← stepProof b (inrE (mkVal ty v))
+    let p := mkAppN (mkConst ``run_of_exec) #[env.f, env.mem, env.args, mkState s.cur s.prev s.curRegs,
+      mkVal ty v, s.pre, hret]
+    return hint p (← read).topGoal
+  | .latch k => do
+    let info := (← get).loops[k]!
+    let iNext ← mkAppM ``HAdd.hAdd #[info.counter, ← mkNumeral (mkConst ``UInt64) 1]
+    let oNext ← lowerExpr iNext
+    let mut inner := #[]
+    for (t, _, _, _) in info.carried do
+      let some (_, r, _) := (← get).known.find? (·.1 == t)
+        | throwError "plato_lower: a carried value is not in a register:{indentExpr t}"
+      inner := inner.push (Operand.reg r)
+    let L := (← get).cur
+    let (b, regs) ← closeBlock (.br info.H)
+    match ← proofEnv? with
+    | none =>
+      -- The header, now that the latch is known.
+      let phis : List Phi := [⟨info.ri, .i64, [(info.oLo, info.P), (oNext, L)]⟩,
+        ⟨info.rs, ty, [(info.oInit, info.P), (o, L)]⟩] ++
+        (info.carried.zip inner).toList.map fun ((_, r, oP, t), oL) => ⟨r, t, [(oP, info.P), (oL, L)]⟩
+      let hdr : Block :=
+        { phis := phis, insts := [(info.rc, .icmpUlt (.reg info.ri) info.oHi)],
+          term := .condBr (.reg info.rc) info.B info.X }
+      modify fun s => { s with blocks := s.blocks.set! info.H hdr, latches := s.latches.set! k L }
+      return default
+    | some env =>
+      let hdr := (← read).blocks[info.H]!
+      modify fun (s : LState) => { s with blocks := s.blocks.set! info.H hdr }
+      let next := mkState info.H L regs
+      let pre ← extendPre (← stepProof b (inlE next)) next
+      let phisE := mkApp (mkConst ``Block.phis) (toExpr hdr)
+      let vs := mkApp2 info.asg iNext (mkApp2 info.body info.counter info.state)
+      let phiT := phisEqE env.args L regs phisE vs
+      let execT := execE env.f env.mem env.args info.start next
+      return mkAppN (mkConst ``Exists.intro [1]) #[mkConst ``Regs, info.goal.appArg!, regs,
+        mkApp4 (mkConst ``And.intro) execT phiT pre (← rflFor phiT)]
+
+/-- The kernel of a lowered stage, inside the telescope of its arguments and wrapper `let`s. -/
+structure Kernel where
+  params : List Ty
+  argOps : Array (Expr × Operand)
+  /-- The buffer, or `ByteArray.empty` without one. -/
+  mem : Expr
+  /-- The index of the pointer argument. -/
+  bufArg : Nat
+  /-- The arguments of the call, a list of `Val`. -/
+  argList : Expr
+  body : Expr
+  retTy : Ty
+
+mutual
+
+/-- Translates a region: `let`s, then a loop or a value. Each `let` value is computed where it is
+bound, then substituted, so later uses find it already computed. In the proof pass, returns the
+proof of the region's goal. -/
+partial def lowerRegion (e : Expr) (cont : Cont) : LowerM Expr := do
   match e with
-  | .fvar x => match vars[x]? with
-    | some o => return o
-    | none => notBase
-  | .mdata _ b => lowerExpr vars b
-  | .letE n ty v b _ =>
-    let o ← lowerExpr vars v
-    withLocalDecl n .default ty fun x =>
-      lowerExpr (vars.insert x.fvarId! o) (b.instantiate1 x)
+  | .letE _ _ v b _ =>
+    discard <| lowerExpr v
+    lowerRegion (b.instantiate1 v) cont
+  | .mdata _ b => lowerRegion b cont
   | _ =>
-    let args := e.getAppArgs
-    let .const fn _ := e.getAppFn | notBase
-    if fn == ``F64.ofUInt64 && args.size == 1 then
-      let some n := (← instantiateMVars args[0]!).getAppArgs[1]?.bind (·.rawNatLit?) | notBase
-      return .cF64 n.toUInt64
-    unless ← isDefEq (← inferType e) (mkConst ``F64) do notBase
-    if let some (_, op) := binOps.find? (·.1 == fn) then
-      unless args.size == 6 do notBase
-      let a ← lowerExpr vars args[4]!
-      let b ← lowerExpr vars args[5]!
-      return ← emit (.fbin op .f64 a b)
-    if fn == ``Neg.neg && args.size == 3 then
-      return ← emit (.fneg .f64 (← lowerExpr vars args[2]!))
-    notBase
+    if e.isAppOfArity ``Loop.rangeU64 5 then return ← lowerLoop e cont
+    let o ← lowerExpr e
+    finishRegion o (← tyOf (← inferType e)) e cont
 
-/-- Translates `fun x₀ … xₙ => body` with Float64 arguments and result to an LLVM function. -/
-def lowerFunc (name : String) (f : Expr) : MetaM Func :=
-  lambdaTelescope f fun xs body => do
-    for x in xs do
-      unless ← isDefEq (← inferType x) (mkConst ``F64) do
-        throwError "plato_lower: argument {x} is not a Float64"
-    let vars := Std.HashMap.ofList (xs.toList.zipIdx.map fun (x, i) => (x.fvarId!, Operand.arg i))
-    let (ret, insts) ← (lowerExpr vars body).run #[]
-    return { name, params := xs.toList.map fun _ => .f64, retTy := .f64,
-             blocks := [{ insts := insts.toList, term := .ret .f64 ret }] }
+/-- Translates a loop in tail position: a header carrying the counter, the state and the values
+the body or the continuation reads; the body, ending at the latch; and the exit, which ends the
+region with the loop's result. -/
+partial def lowerLoop (e : Expr) (cont : Cont) : LowerM Expr := do
+  let #[S, lo, hi, init, body] := e.getAppArgs | unreachable!
+  let .lam ni _ (.lam ns _ _ _) _ := body
+    | throwError "plato_lower: a loop body is not a function of the counter and the state"
+  let oLo ← lowerExpr lo
+  let oHi ← lowerExpr hi
+  let oInit ← lowerExpr init
+  let sTy ← tyOf S
+  let needs : Array Expr ← match cont with
+    | .ret => pure #[]
+    | .latch k => do
+      let info := (← get).loops[k]!
+      pure (#[info.counter] ++ info.carried.map (·.1))
+  let H ← newBlock
+  let B ← newBlock
+  let X ← newBlock
+  let ri ← newReg
+  let rs ← newReg
+  let mut carried := #[]
+  for (t, r, ty) in (← get).known do
+    if (body.find? (· == t)).isSome || needs.contains t || t == hi then
+      carried := carried.push (t, ← newReg, Operand.reg r, ty)
+  let rc ← newReg
+  let oHi := match carried.find? (·.1 == hi) with
+    | some (_, r, _, _) => .reg r
+    | none => oHi
+  let P := (← get).cur
+  let (bP, regsP) ← closeBlock (.br H)
+  let env? ← proofEnv?
+  let st1 := mkState H P regsP
+  let preP ← if env?.isSome then extendPre (← stepProof bP (inlE st1)) st1 else pure default
+  let outerStart := (← get).start
+  let k := (← get).loops.size
+  let L := (← read).latches[k]?.getD 0
+  -- The natural-number values of the bounds, for the bounds inside the body.
+  let natBounds ← if env?.isSome then pure (some (← natOfU64 lo, ← natOfU64 hi)) else pure none
+  withLocalDecl ni .default (mkConst ``UInt64) fun i => withLocalDecl ns .default S fun s => do
+    let asg ← if env?.isNone then pure default else do
+      let entries := #[(ri, mkVal .i64 i), (rs, mkVal sTy s)] ++
+        carried.map fun (t, r, _, ty) => (r, mkVal ty t)
+      let l ← mkListLit entryT (entries.toList.map fun (r, v) =>
+        mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Nat) valT (mkNatLit r) v)
+      mkLambdaFVars #[i, s] l
+    let info : LoopInfo :=
+      { H := H, B := B, X := X, P := P, ri := ri, rs := rs, rc := rc,
+        carried := carried, oLo := oLo, oInit := oInit, oHi := oHi, counter := i, state := s,
+        asg := asg, body := body }
+    modify fun (st : LState) => { st with loops := st.loops.push info, latches := st.latches.push 0 }
+    let bodyKnown := #[(i, ri, Ty.i64), (s, rs, sTy)] ++ carried.map fun (t, r, _, ty) => (t, r, ty)
+    modify fun (st : LState) => { st with cur := B, prev := H, insts := #[], known := bodyKnown, vals := #[],
+                                          pfs := #[] }
+    -- The body, and in the proof pass its proof for one iteration.
+    let hbody? ← match env?, natBounds with
+      | some env, some ((_, plo), (_, phi)) =>
+        withLocalDecl `R .default (mkConst ``Regs) fun R => do
+        withLocalDecl `hlo .default (← mkAppM ``LE.le #[lo, i]) fun hlo => do
+        withLocalDecl `hlt .default (← mkAppM ``LT.lt #[i, hi]) fun hlt => do
+          let regsB := setE (mkApp2 (mkConst ``setAll) R (mkApp2 asg i s)) rc
+            (mkVal .i1 (mkConst ``Bool.true))
+          let start := mkState B H regsB
+          let phisE := mkApp (mkConst ``Block.phis) (toExpr (← read).blocks[H]!)
+          let iNext ← mkAppM ``HAdd.hAdd #[i, ← mkNumeral (mkConst ``UInt64) 1]
+          let goal ← withLocalDecl `R' .default (mkConst ``Regs) fun R' => do
+            let ex := execE env.f env.mem env.args start (mkState H L R')
+            let ph := phisEqE env.args L R' phisE (mkApp2 asg iNext (mkApp2 body i s))
+            return mkApp2 (mkConst ``Exists [1]) (mkConst ``Regs)
+              (← mkLambdaFVars #[R'] (mkApp2 (mkConst ``And) ex ph))
+          let pre := mkAppN (mkConst ``Exec.refl) #[env.f, env.mem, env.args, start]
+          modify fun (st : LState) => { st with loops := st.loops.modify k fun l => { l with start := start, goal := goal } }
+          modify fun (st : LState) => { st with curRegs := regsB, start := start, pre := pre }
+          -- The counter's bounds as natural numbers, for `discharge_bounds`.
+          let f1 ← mkAppM ``le_toNat_of #[hlo, plo]
+          let f2 ← mkAppM ``lt_toNat_of #[hlt, phi]
+          let t2 ← inferType f2
+          let pf ← withLocalDecl `hlo' .default (← inferType f1) fun h1 =>
+            withLocalDecl `hlt' .default t2 fun h2 => do
+              mkLambdaFVars #[h1, h2] (← lowerRegion (body.beta #[i, s]) (.latch k))
+          pure (some (← mkLambdaFVars #[i, s, R, hlo, hlt] (mkApp2 pf f1 f2)))
+      | _, _ =>
+        discard <| lowerRegion (body.beta #[i, s]) (.latch k)
+        pure none
+    -- The exit: the loop's result is the region's value.
+    let exitKnown := carried.map (fun (t, r, _, ty) => (t, r, ty)) |>.push (e, rs, sTy)
+    modify fun (st : LState) => { st with cur := X, prev := H, insts := #[], known := exitKnown, vals := #[],
+                                          pfs := #[], start := outerStart }
+    let (some env, some hbody) := (env?, hbody?) | finishRegion (.reg rs) sTy e cont
+    let c := mkAppN (mkConst ``exec_loop) #[env.f, env.mem, env.args, S, mkNatLit H, mkNatLit B,
+      mkNatLit X, mkNatLit P, mkNatLit L, mkNatLit ri, mkNatLit rc, toExpr (← read).blocks[H]!,
+      toExpr oHi, lo, hi, init, body, asg]
+    let .forallE _ hHTy (.forallE _ hinsTy (.forallE _ htermTy (.forallE _ hriTy
+        (.forallE _ hhiTy _ _) _) _) _) _ ← inferType c
+      | throwError "plato_lower: unexpected type of exec_loop"
+    let forallRfl (t : Expr) : MetaM Expr := forallTelescope t fun xs eq => do
+      mkLambdaFVars xs (← rflFor eq)
+    let c := mkAppN c #[← rflFor hHTy, ← rflFor hinsTy, ← rflFor htermTy, ← forallRfl hriTy,
+      ← forallRfl hhiTy, regsP]
+    let .forallE _ hentryTy (.forallE _ hbodyTy _ _) _ ← inferType c
+      | throwError "plato_lower: unexpected type of exec_loop"
+    let hloop := mkApp2 c (← rflFor hentryTy) (hint hbody hbodyTy)
+    let p1 := (← inferType hloop).appArg!
+    let goal ← contGoal cont
+    withLocalDecl `R' .default (mkConst ``Regs) fun R' => do
+      let ex2 := p1.beta #[R']
+      let p2 := ex2.appArg!
+      withLocalDecl `h .default ex2 fun h1 => withLocalDecl `iEnd .default (mkConst ``UInt64) fun iEnd => do
+        let hexTy := p2.beta #[iEnd]
+        withLocalDecl `hex .default hexTy fun hex => do
+          let stX := hexTy.appArg!
+          let some regsX := stX.getAppArgs[2]? | throwError "plato_lower: unexpected exit state"
+          modify fun (st : LState) => { st with curRegs := regsX,
+                                                pre := mkAppN (mkConst ``Exec.trans) #[env.f, env.mem, env.args, outerStart, st1, stX, preP, hex] }
+          let rest ← finishRegion (.reg rs) sTy e cont
+          let inner := mkAppN (mkConst ``Exists.elim [1]) #[mkConst ``UInt64, p2, goal, h1,
+            ← mkLambdaFVars #[iEnd, hex] rest]
+          return mkAppN (mkConst ``Exists.elim [1]) #[mkConst ``Regs, p1, goal, hloop,
+            ← mkLambdaFVars #[R', h1] inner]
 
-/-- `plato_lower NAME := PREV as "symbol"` translates the straight-line Base function `PREV` to
-the LLVM function `NAME.llvm` named `symbol`, and defines `NAME` as the call of `NAME.llvm`
-through the semantics, with `NAME.eq : PREV = NAME` by `rfl`. -/
+end
+
+/-- The LLVM type of a scalar argument's type, if it is one. -/
+def scalarTy? (t : Expr) : MetaM (Option Ty) := do
+  if ← isDefEq t (mkConst ``F64) then return some .f64
+  if ← isDefEq t (mkConst ``UInt64) then return some .i64
+  return none
+
+/-- The kernel, given the arguments `xs`, the wrapper `let`s `ws` and the rest of the body. -/
+def mkKernel (xs ws : Array Expr) (body : Expr) : MetaM Kernel := do
+  let mut params := #[]
+  let mut argOps := #[]
+  let mut vals := #[]
+  for x in xs ++ ws do
+    if let some t ← scalarTy? (← inferType x) then
+      argOps := argOps.push (x, Operand.arg params.size)
+      vals := vals.push (mkVal t x)
+      params := params.push t
+  let mems ← ws.filterM fun w => return (← inferType w).isConstOf ``Mem
+  let mut mem := mkConst ``ByteArray.empty
+  let mut bufArg := params.size
+  if let some m := mems[0]? then
+    mem := m
+    vals := vals.push (mkVal .ptr (← mkNumeral (mkConst ``UInt64) 0))
+    params := params.push .ptr
+  let argList ← mkListLit valT vals.toList
+  return { params := params.toList, argOps := argOps, mem := mem, bufArg := bufArg, argList := argList,
+           body := body, retTy := ← tyOf (← inferType body) }
+
+/-- Opens the wrapper `let`s at the start of `body` as local definitions: those whose values use
+only the non-scalar arguments and earlier wrappers. -/
+partial def peelWrappers {α} (xs ws nonScalar : Array Expr) (body : Expr)
+    (k : Array Expr → Array Expr → Kernel → Term.TermElabM α) : Term.TermElabM α := do
+  if let .letE n ty v b _ := body then
+    if v.hasFVar && !v.hasAnyFVar (fun x => !nonScalar.contains (.fvar x)) then
+      return ← withLetDecl n ty v fun w =>
+        peelWrappers xs (ws.push w) (nonScalar.push w) (b.instantiate1 w) k
+  k xs ws (← mkKernel xs ws body)
+
+/-- Opens the telescope of a stage `fun xs => let wrappers; body`: the arguments, then, as local
+definitions, the leading `let`s whose values use only non-scalar arguments (the buffer, `UInt64`
+sizes). Calls `k` with the arguments, the wrappers and the kernel. -/
+def withKernel {α} (val : Expr) (k : Array Expr → Array Expr → Kernel → Term.TermElabM α) :
+    Term.TermElabM α :=
+  lambdaTelescope val fun xs body => do
+    let nonScalar ← xs.filterM fun x => return (← scalarTy? (← inferType x)).isNone
+    peelWrappers xs #[] nonScalar body k
+
+/-- Runs one pass of the translator over a kernel; returns the proof of `ctx.topGoal` (in the
+proof pass) and the final state. -/
+def lowerPass (kn : Kernel) (ctx : Ctx) : Term.TermElabM (Expr × LState) := do
+  let regs0 := Expr.lam `r (mkConst ``Nat) (mkApp (mkConst ``Option.none [0]) valT) .default
+  let start := mkState 0 0 regs0
+  let pre := match ctx.env with
+    | some env => mkAppN (mkConst ``Exec.refl) #[env.f, env.mem, env.args, start]
+    | none => default
+  let init : LState := { blocks := #[{ insts := [], term := .br 0 }], curRegs := regs0, start := start, pre := pre }
+  (lowerRegion kn.body .ret ctx).run init
+
+/-- `funext` over the arguments `xs`: `f = g` from a proof `p` of `f xs = g xs`. -/
+def funextAll (f g : Expr) (xs : Array Expr) (p : Expr) : MetaM Expr := do
+  let mut p := p
+  for j in (List.range xs.size).reverse do
+    let x := xs[j]!
+    let fj := mkAppN f (xs.extract 0 j)
+    let gj := mkAppN g (xs.extract 0 j)
+    let α ← inferType x
+    let bx ← inferType (mkApp fj x)
+    p := mkAppN (mkConst ``funext [← getLevel α, ← getLevel bx])
+      #[α, ← mkLambdaFVars #[x] bx, fj, gj, ← mkLambdaFVars #[x] p]
+  return p
+
+/-- `plato_lower NAME := PREV as "symbol"` translates the Base kernel of `PREV` to the LLVM
+function `NAME.llvm` named `symbol`. `NAME` keeps `PREV`'s wrapper `let`s and calls `NAME.llvm`
+through the semantics on the buffer and arguments; `NAME.eq : PREV = NAME` is checked by the
+kernel. -/
 syntax (name := platoLower) (docComment)? "plato_lower " ident " := " ident " as " str : command
 
 @[command_elab platoLower]
@@ -88,55 +646,92 @@ def elabPlatoLower : CommandElab := fun stx => do
   let some sym := stx[6].isStrLit? | throwError "plato_lower: expected a symbol name"
   liftTermElabM do
     let info ← getConstInfoDefn prev
-    let func ← lowerFunc sym info.value
-    -- Compiled, so `plato_native` can evaluate it.
-    addAndCompile <| .defnDecl {
-      name := name ++ `llvm, levelParams := [], type := mkConst ``Func, value := toExpr func
-      hints := .abbrev, safety := .safe }
-    -- NAME := fun xs => resultF64 (call NAME.llvm [.f64 x₀, …] 1)
-    let val ← lambdaTelescope info.value fun xs _ => do
-      let args ← mkListLit (mkConst ``Val) (← xs.toList.mapM fun x => mkAppM ``Val.f64 #[x])
-      let c ← mkAppM ``call #[mkConst (name ++ `llvm), args, mkNatLit 1]
-      mkLambdaFVars xs (← mkAppM ``resultF64 #[c])
+    let llvm := name ++ `llvm
+    let (val, pf) ← withKernel info.value fun xs ws kn => do
+      -- A wrapper `n := N.toUInt64` has the natural-number value `N`.
+      let mut natVals := #[]
+      for w in ws do
+        let some v ← w.fvarId!.getValue? | continue
+        if v.isAppOfArity ``Nat.toUInt64 1 then
+          let h ← proveBound (← mkAppM ``LT.lt #[v.appArg!, ← twoPow64])
+          natVals := natVals.push (w, v.appArg!, hint (← mkAppM ``eq_toNat_toUInt64 #[h])
+            (← mkEq v.appArg! (mkApp (mkConst ``UInt64.toNat) w)))
+      let ctx : Ctx := { argOps := kn.argOps, mem := kn.mem, bufArg := kn.bufArg, natVals := natVals }
+      let (_, s1) ← lowerPass kn ctx
+      let func : Func := { name := sym, params := kn.params, retTy := kn.retTy, blocks := s1.blocks.toList }
+      -- Compiled, so `plato_native` can evaluate it.
+      addAndCompile <| .defnDecl {
+        name := llvm, levelParams := [], type := mkConst ``Func, value := toExpr func
+        hints := .abbrev, safety := .safe }
+      let f := mkConst llvm
+      let runE := mkApp3 (mkConst ``run) f kn.mem kn.argList
+      let ret := someE valT (mkVal kn.retTy kn.body)
+      let env : ProofEnv := { f := f, mem := kn.mem, args := kn.argList }
+      let ctx2 := { ctx with env := some env, topGoal := eqE optValT runE ret,
+                             blocks := s1.blocks, latches := s1.latches }
+      let (thm, s2) ← lowerPass kn ctx2
+      unless toExpr s2.blocks.toList == toExpr func.blocks do
+        throwError "plato_lower: the proof pass emitted a different function"
+      let result := mkApp (mkConst ``resultF64) runE
+      -- `PREV xs = NAME xs`, from `resultF64 (some (.f64 body)) = body`.
+      let cg := mkAppN (mkConst ``congrArg [1, 1]) #[optValT, mkConst ``F64, runE, ret,
+        mkConst ``resultF64, thm]
+      let leaf := mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``F64, result, mkApp (mkConst ``resultF64) ret, cg]
+      let leaf := hint (← mkLambdaFVars ws leaf)
+        (← mkEq (mkAppN (mkConst prev) xs) (mkAppN (mkConst name) xs))
+      return (← mkLambdaFVars (xs ++ ws) result, ← funextAll (mkConst prev) (mkConst name) xs leaf)
     addStageDef name info.type val
     addStageDoc name stx[0]
-    -- The kernel checks this by unfolding both sides and running the interpreter.
     let eqTy ← mkEq (mkConst prev) (mkConst name)
-    addStageThm (name ++ `eq) eqTy (← mkExpectedTypeHint (← mkEqRefl (mkConst prev)) eqTy)
+    addStageThm (name ++ `eq) eqTy (hint pf eqTy)
     addStageChain name prev (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
 
+/-- The runtime call replacing `resultF64 (run f mem [v₀, …])`: the entry point called on the
+bits of each argument and the buffer, its result read as a Float64. -/
+def nativeCall (entry t : Expr) : Option Expr := do
+  guard (t.isAppOfArity ``resultF64 1)
+  let r := t.appArg!
+  guard (r.isAppOfArity ``run 3)
+  let #[_, mem, args] := r.getAppArgs | none
+  let (_, vals) ← args.listLit?
+  let bits := vals.map fun v =>
+    if v.isAppOfArity ``Val.f64 1 then mkApp (mkConst ``F64.toUInt64) v.appArg!
+    else if v.isAppOfArity ``Val.i64 1 then v.appArg!
+    else mkApp (mkConst ``UInt64.ofNat) (mkNatLit 0)
+  let arr := bits.foldl (init := mkApp (mkConst ``FloatArray.emptyWithCapacity) (mkNatLit vals.length))
+    fun a b => mkApp2 (mkConst ``FloatArray.push) a (mkApp (mkConst ``Float.ofBits) b)
+  return mkApp (mkConst ``F64.ofUInt64) (mkApp3 (mkConst ``Plato.Runtime.call) entry arr mem)
+
 /-- `plato_native NAME := STAGE` makes the stage `STAGE` from `plato_lower` callable: `NAME` equals
-`STAGE` (`NAME.eq`, by `rfl`) and carries its certificate, and runs as `NAME.run`, which calls the
-JIT-compiled LLVM program through the runtime. `NAME.llvmText` is the compiled module. Trusted:
-see "The native boundary" in `docs/SPEC.md`. -/
+`STAGE` (`NAME.eq`, by `rfl`) and carries its certificate, and runs as `NAME.run`, which keeps the
+stage's wrapper `let`s and calls the JIT-compiled LLVM program through the runtime.
+`NAME.llvmText` is the compiled module. Trusted: see "The native boundary" in `docs/SPEC.md`. -/
 syntax (name := platoNative) (docComment)? "plato_native " ident " := " ident : command
 
 @[command_elab platoNative]
 def elabPlatoNative : CommandElab := fun stx => do
   let name := stx[2].getId
-  let stage : Ident := ⟨stx[4]⟩
-  let f ← liftTermElabM do unsafe evalExpr Func (mkConst ``Func) (mkConst (stage.getId ++ `llvm))
+  let stage := stx[4].getId
+  let f ← liftTermElabM do unsafe evalExpr Func (mkConst ``Func) (mkConst (stage ++ `llvm))
   let text := f.printModule
-  let n := mkIdent name
-  let xs := (List.range f.params.length).toArray.map fun i => mkIdent (.mkSimple s!"x{i}")
-  let binders ← xs.mapM fun x => `(Lean.Parser.Term.funBinder| $x:ident)
-  let mut args ← `(FloatArray.emptyWithCapacity $(quote f.params.length))
-  for x in xs do args ← `(($args).push (Float.ofBits (F64.toUInt64 $x)))
-  let textId := mkIdent (name ++ `llvmText)
-  let keyId := mkIdent (name ++ `key)
   elabCommand (← `(/-- The LLVM module the JIT runtime compiles. -/
-    def $textId : String := $(quote text)))
+    def $(mkIdent (name ++ `llvmText)) : String := $(quote text)))
   elabCommand (← `(/-- The runtime's cache key of the module. -/
-    def $keyId : UInt64 := UInt64.ofNat $(quote (Plato.Runtime.key text).toNat)))
-  elabCommand (← `(/-- Calls the JIT-compiled code, passing each value as its bits. -/
-    def $(mkIdent (name ++ `run)) : type_of% $stage := fun $binders* =>
-      F64.ofUInt64 (Plato.Runtime.call
-        (Plato.Runtime.entryPure $keyId $textId $(quote f.entryName)) $args)))
-  elabCommand (← `(@[implemented_by $(mkIdent (name ++ `run))] noncomputable def $n : type_of% $stage := $stage))
+    def $(mkIdent (name ++ `key)) : UInt64 := UInt64.ofNat $(quote (Plato.Runtime.key text).toNat)))
+  liftTermElabM do
+    let info ← getConstInfoDefn stage
+    let entry := mkApp3 (mkConst ``Plato.Runtime.entryPure) (mkConst (name ++ `key))
+      (mkConst (name ++ `llvmText)) (mkStrLit f.entryName)
+    addAndCompile <| .defnDecl {
+      name := name ++ `run, levelParams := [], type := info.type
+      value := info.value.replace (nativeCall entry), hints := .opaque, safety := .safe }
+    addDocStringCore (name ++ `run) "Calls the JIT-compiled code, passing each argument as its bits."
+  elabCommand (← `(@[implemented_by $(mkIdent (name ++ `run))]
+    noncomputable def $(mkIdent name) : type_of% $(mkIdent stage) := $(mkIdent stage)))
   liftTermElabM do
     addStageDoc name stx[0]
-    let eqTy ← mkEq (mkConst stage.getId) (mkConst name)
-    addStageThm (name ++ `eq) eqTy (← mkExpectedTypeHint (← mkEqRefl (mkConst stage.getId)) eqTy)
-    addStageChain name stage.getId (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
+    let eqTy ← mkEq (mkConst stage) (mkConst name)
+    addStageThm (name ++ `eq) eqTy (← mkExpectedTypeHint (← mkEqRefl (mkConst stage)) eqTy)
+    addStageChain name stage (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
 
 end Plato.LLVM

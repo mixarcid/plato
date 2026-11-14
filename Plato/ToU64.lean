@@ -41,7 +41,7 @@ theorem range_eq_rangeU64_of {S : Type*} {lo hi : ℕ} {L H : UInt64} {init init
   exact h i i.toUInt64 s (eq_toNat_toUInt64 (by have := H.toNat_lt; omega)) h1 h2
 
 /-- Proves `goal` by `discharge_bounds` in the current context, or fails naming the goal. -/
-def proveBound (goal : Expr) : TacticM Expr := do
+def proveBound (goal : Expr) : Term.TermElabM Expr := do
   let m ← mkFreshExprMVar goal
   let gs ← Tactic.run m.mvarId! (evalTactic (← `(tactic| discharge_bounds)))
   unless gs.isEmpty do throwError "could not prove{indentExpr goal}"

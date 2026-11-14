@@ -9,6 +9,9 @@ namespace Plato.LLVM
 
 /-- The LLVM name of a type. -/
 def Ty.print : Ty → String
+  | .i1 => "i1"
+  | .i64 => "i64"
+  | .ptr => "ptr"
   | .f32 => "float"
   | .f64 => "double"
 
@@ -22,6 +25,7 @@ def Operand.print : Operand → String
   | .reg n => s!"%r{n}"
   | .arg n => s!"%a{n}"
   | .cF64 b => "0x" ++ (hexDigits b.toNat 16).toUpper
+  | .cI64 v => toString v.toNat
 
 /-- The LLVM opcode of a float operation. -/
 def FOp.print : FOp → String
@@ -30,34 +34,52 @@ def FOp.print : FOp → String
   | .fmul => "fmul"
   | .fdiv => "fdiv"
 
+/-- The LLVM opcode of an integer operation. -/
+def IOp.print : IOp → String
+  | .add => "add"
+  | .mul => "mul"
+
 /-- An instruction in LLVM syntax, without its destination. -/
 def Inst.print : Inst → String
   | .fbin op ty a b => s!"{op.print} {ty.print} {a.print}, {b.print}"
   | .fneg ty a => s!"fneg {ty.print} {a.print}"
+  | .ibin op a b => s!"{op.print} i64 {a.print}, {b.print}"
+  | .icmpUlt a b => s!"icmp ult i64 {a.print}, {b.print}"
+  | .gep p i => s!"getelementptr i8, ptr {p.print}, i64 {i.print}"
+  | .loadF64 p => s!"load double, ptr {p.print}"
+
+/-- A `phi` in LLVM syntax, with its destination. -/
+def Phi.print (p : Phi) : String :=
+  let inc := ", ".intercalate <| p.incoming.map fun (o, b) => s!"[ {o.print}, %bb{b} ]"
+  s!"%r{p.dst} = phi {p.ty.print} {inc}"
 
 /-- A terminator in LLVM syntax. -/
 def Term.print : Term → String
   | .ret ty v => s!"ret {ty.print} {v.print}"
+  | .br b => s!"br label %bb{b}"
+  | .condBr c t e => s!"br i1 {c.print}, label %bb{t}, label %bb{e}"
 
 /-- A function in LLVM syntax. -/
 def Func.print (f : Func) : String :=
   let params := ", ".intercalate <| f.params.zipIdx.map fun (t, i) => s!"{t.print} %a{i}"
   let blocks := f.blocks.zipIdx.map fun (b, i) =>
+    let phis := b.phis.map fun p => s!"  {p.print}\n"
     let insts := b.insts.map fun (d, inst) => s!"  %r{d} = {inst.print}\n"
-    s!"bb{i}:\n" ++ String.join insts ++ s!"  {b.term.print}\n"
+    s!"bb{i}:\n" ++ String.join phis ++ String.join insts ++ s!"  {b.term.print}\n"
   s!"define {f.retTy.print} @{f.name}({params}) \{\n" ++ "\n".intercalate blocks ++ "}\n"
 
 /-- The name of a function's entry point. -/
 def Func.entryName (f : Func) : String := f.name ++ "_entry"
 
-/-- The entry point `void NAME_entry(ptr %args, ptr %ret)`, the one calling convention of Plato's
-JIT runtime: it reads each argument's bits from `args`, calls the function, and writes the
-result's bits to `ret`. -/
+/-- The entry point `void NAME_entry(ptr %args, ptr %ret, ptr %mem)`, the one calling convention
+of Plato's JIT runtime: it reads each scalar argument's bits from `args`, passes the buffer
+`mem` as the pointer argument, calls the function, and writes the result's bits to `ret`. -/
 def Func.printEntry (f : Func) : String :=
   let loads := String.join <| f.params.zipIdx.map fun (t, i) =>
+    if t == .ptr then s!"  %a{i} = getelementptr i8, ptr %mem, i64 0\n" else
     s!"  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load {t.print}, ptr %p{i}\n"
   let args := ", ".intercalate <| f.params.zipIdx.map fun (t, i) => s!"{t.print} %a{i}"
-  s!"define void @{f.entryName}(ptr %args, ptr %ret) \{\n" ++ loads ++
+  s!"define void @{f.entryName}(ptr %args, ptr %ret, ptr %mem) \{\n" ++ loads ++
     s!"  %r = call {f.retTy.print} @{f.name}({args})\n  store {f.retTy.print} %r, ptr %ret\n  ret void\n}\n"
 
 /-- The module compiled by the JIT runtime: the function and its entry point. -/

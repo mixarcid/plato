@@ -25,15 +25,16 @@ bb0:
 #eval IO.print addMul.print
 
 example (x y : F64) :
-    call addMul [.f64 x, .f64 y] 1 = some (.f64 ((x + y) * F64.ofUInt64 0x4000000000000000)) := rfl
+    call addMul ByteArray.empty [.f64 x, .f64 y] 1 = some (.f64 ((x + y) * F64.ofUInt64 0x4000000000000000)) := rfl
 
-/-! The translator reports the first construct that is not straight-line Base. -/
+/-! The translator reports the first construct that is not Base. -/
 
 /-- A stage over reals, which is not Base. -/
 noncomputable def realStage (x : ℝ) : ℝ := x * x
 
 /--
-error: plato_lower: argument x is not a Float64
+error: plato_lower: no LLVM type for
+  ℝ
 -/
 #guard_msgs in
 plato_lower realStage.lowered := realStage as "real_stage"
@@ -42,7 +43,7 @@ plato_lower realStage.lowered := realStage as "real_stage"
 noncomputable def natStage (x : F64) : F64 := if 2 < 3 then x else x
 
 /--
-error: plato_lower: not a straight-line Base term over Float64:
+error: plato_lower: not a Base term:
   if 2 < 3 then x else x
 -/
 #guard_msgs in
