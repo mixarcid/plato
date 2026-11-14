@@ -62,7 +62,7 @@ theorem call_det {n m : Nat} {v w : Val} (h : call f mem args n = some v)
 /-- `run` is the value of any budget that returns. -/
 theorem run_eq_of_call {n : Nat} {v : Val} (h : call f mem args n = some v) : run f mem args = some v := by
   have hex : ∃ v n, call f mem args n = some v := ⟨v, n, h⟩
-  rw [run, dif_pos hex]
+  rw [run, dite_eq_left hex]
   obtain ⟨n', h'⟩ := Classical.choose_spec hex
   rw [call_det h' h]
 
@@ -100,7 +100,7 @@ buffer. -/
 theorem eval_loadF64 {p : Operand} {regs : Regs} {a : UInt64}
     (hp : p.eval args regs = some (.ptr (0 + a))) (hb : a.toNat + 8 ≤ mem.size) :
     (Inst.loadF64 p).eval mem args regs = some (.f64 (mem.loadF64 a)) := by
-  simp only [Inst.eval, hp, UInt64.zero_add, load, hb, if_true]
+  simp only [Inst.eval, hp, UInt64.zero_add, load, hb, ite_true]
 
 /-- A loop, proven once. The header `hdr` at block `H` sets its `phi`s to `asg i s` for the
 counter `i` and state `s`, compares the counter register `ri` with `hi` into `rc`, and branches
