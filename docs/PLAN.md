@@ -66,10 +66,10 @@ Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.
 - [x] `real_to_float` works through loops: the rounding rule applied under a loop binder
 
 **Memory**
-- [ ] `Mem`: a byte array with little-endian reads and writes of `F64` and `UInt64`, and the lemmas relating a read to an earlier write
-- [ ] `fn_to_mem` for vectors of 3D points and for matrices, with `layout_static`
+- [x] `Mem`: a byte array with total little-endian reads of `F64` and `UInt64`, and the lemmas placing a read in a concatenation (writes come with rung 3)
+- [x] `fn_to_mem` for vectors of 3D points and for matrices; each array's offset is the size of the arrays packed before it
 - [ ] `nat_to_u64` for loop counters and address arithmetic
-- [ ] `discharge_bounds`
+- [x] `discharge_bounds`
 
 **Base and LLVM**
 - [ ] Base extended with `Loop.rangeU64` and `loadF64`

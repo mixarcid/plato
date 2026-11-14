@@ -35,8 +35,10 @@ where
 
 /-- `discharge_bounds` proves a linear bound on natural numbers, with products of a loop index
 treated as described in the module docstring. -/
-elab "discharge_bounds" : tactic => withMainContext do
-  -- Unfold local definitions, so `omega` sees what each `let` stands for.
+elab "discharge_bounds" : tactic => do
+  -- Replace each variable defined by an equation `x = v` in context by `v`, and unfold local
+  -- definitions, so `omega` sees what each name stands for.
+  evalTactic (← `(tactic| try subst_vars))
   let g ← getMainGoal
   let g ← g.withContext do
     let ty ← zetaReduce (← instantiateMVars (← g.getType))

@@ -101,7 +101,7 @@ def addStageChain (name prev : Name) (chain : Expr) : MetaM Unit := do
   let cert ← mkAppM ``Cert.trans #[mkConst (prev ++ `cert), ← mkAppM ``Cert.map #[prevView, chain]]
   addStageDef (name ++ `cert) certTy (← mkExpectedTypeHint cert certTy)
 
-/-- `plato_start NAME := f` starts a compilation at `f`. `NAME` is `f` eta-expanded, its view
+/-- `plato_start NAME := f` starts a compilation at `f`. `NAME` is `f` eta-expanded and beta-reduced, its view
 is the identity, and its certificate is the empty chain. -/
 syntax (name := platoStart) (docComment)? "plato_start " ident " := " term : command
 
@@ -122,7 +122,7 @@ def elabPlatoStart : CommandElab := fun stx => do
     Term.synthesizeSyntheticMVarsNoPostponing
     let f ← instantiateMVars f
     let ty ← inferType f
-    addStageDef name ty (← etaExpand f)
+    addStageDef name ty (← lambdaTelescope (← etaExpand f) fun xs b => mkLambdaFVars xs b.headBeta)
     addStageDoc name stx[0]
     addStageDef (name ++ `view) (← mkArrow ty ty) (.lam `x ty (.bvar 0) .default)
     let self := mkConst name

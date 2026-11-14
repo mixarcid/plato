@@ -116,10 +116,9 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
 | [`vec_to_scalars`](../examples/lj_pair_U.lean) | a small fixed-size vector argument, such as a point in ℝ^3, becomes separate scalar arguments: a restriction whose encoding builds the vector `!₂[x, y, z]`, then `simp` reads off its components | exact | lemma | 1 |
-| `fn_to_mem` | an input of type `Fin n → F64` (or a matrix, or a vector of 3D points) becomes reads from the memory buffer at a given offset | exact, given the buffer holds the data | driver | 2 |
+| [`fn_to_mem`](../Plato/ToMem.lean) | each read `x.get k` of an `F64Array` input becomes `mem.readF64 (off + 8 * k)`, where `mem := Mem.pack [x₀.1, x₁.1, …]` packs the inputs in order and `off` is the total size of the arrays before `x`; the bounds come from `discharge_bounds` | exact, given each index is below its array's length | driver | 2 |
 | `build_to_mem` | an output array defined by a function of the index becomes a loop of writes into a region of the buffer | exact, given the region is disjoint from what is still read | driver | 3 |
 | `update_in_place` | an array that is replaced by a new version of itself, with the old version not used again, is updated in the same region | exact, given the old version is dead | lemma | 4 |
-| `layout_static` | assigns each array its offset as a function of the problem size | exact | driver | 2 |
 | `aos_to_soa` | stores `x y z x y z …` as three separate arrays | exact | lemma | optional |
 | [`discharge_bounds`](../Plato/Bounds.lean) | proves the in-bounds condition of each memory access from loop bounds and the layout: unfolds `let`s, adds `c * a + c ≤ c * b` for each product with a bounded index `a < b`, then `omega` | exact | driver | 2 |
 

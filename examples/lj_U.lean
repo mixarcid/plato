@@ -37,3 +37,4 @@ plato_approx lj_U.s11 := lj_U.s10 by round64
 
 plato_fold lj_U.s12 := lj_U.s11
 
+plato_stage lj_U.s13 := lj_U.s12 by fn_to_mem

@@ -61,6 +61,18 @@ theorem readF64_append_right (m₁ m₂ : Mem) (a : ℕ) :
     (m₁ ++ m₂).readF64 (m₁.size + a) = m₂.readF64 a := by
   simp only [readF64, readU64, Nat.add_assoc, byte_append_right]
 
+/-- Concatenates the byte arrays `l` into one buffer, first to last. -/
+def pack (l : List Mem) : Mem := l.foldl (· ++ ·) ByteArray.empty
+
+/-- Appending more parts after `m` does not change a read inside `m`. -/
+theorem readF64_foldl_append (l : List Mem) {m : Mem} {a : ℕ} (h : a + 8 ≤ m.size) :
+    (l.foldl (· ++ ·) m).readF64 a = m.readF64 a := by
+  induction l generalizing m with
+  | nil => rfl
+  | cons y l ih =>
+    simp only [List.foldl_cons]
+    rw [ih (by rw [ByteArray.size_append]; omega), readF64_append_left h]
+
 end Mem
 
 /-- An array of `n` Float64 values, stored as `8 * n` bytes, little-endian. -/

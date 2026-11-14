@@ -4,6 +4,7 @@ import Plato.Algebra
 import Plato.Loop
 import Plato.Mem
 import Plato.Bounds
+import Plato.ToMem
 import Plato.Structure
 import Plato.Session
 import Plato.Round
