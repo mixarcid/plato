@@ -84,3 +84,36 @@ Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.
 - [x] Rust baseline `lj_u`; results agree bit for bit
 - [x] Benchmark at the largest size that fits the time budget; within 10% of Rust
 - [x] [TRACE_lj_U.md](TRACE_lj_U.md) regenerated from the real stages
+
+## Rung 3: forces, `lj_F`
+
+Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient of `lj_U`, compiled to a loop over pairs `i < j` that adds each pair's force to atom `i` (in registers) and subtracts it from atom `j` (in the output buffer). Within 10% of the Rust baseline and agreeing with it bit for bit.
+
+**Memory model: one buffer per array** ([SPEC](SPEC.md#memory-model-and-data-layout))
+- [ ] `Storable` with `F64` and `UInt64` instances; byte loads and stores on `ByteArray`; `load_store_same`, `load_store_disjoint`, `size_store`, `store_oob`
+- [ ] `PackedArray α n`, `F64Array n := PackedArray F64 n`, `PackedArray.zero n`
+- [ ] `fn_to_mem` reads each input from its own buffer; `Mem.pack` removed
+- [ ] LLVM: memory `Nat → Option ByteArray` in the state, pointers `(block, offset)`, typed `load` and `store`, `ret void`, `run` returning the final memory; `align 1` and `noalias` in the printer
+- [ ] `exec_loop` with memory over an abstract base and a state invariant; loops bound by `let` with code after them; tuple states
+- [ ] Runtime and entry point: a list of buffers, written buffers owned and copied unless exclusive
+- [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
+
+**Differentiation over the reals**
+- [ ] Lemmas `flatten_pos` injective, `unflatten_pos (flatten_pos p) = p`
+- [ ] Distinct particles as a `plato_restrict` precondition over the reals
+- [ ] Gradient of a sum, of a pair term (nonzero at atoms `i` and `j` only, opposite signs), chain rule through `‖p_i - p_j‖²`
+- [ ] The force as a sum over pairs `i < j` of two-entry updates
+
+**To memory and loops**
+- [ ] An output defined as a sum of updates becomes a loop of loads, adds and stores into an output buffer
+- [ ] Atom `i`'s force accumulated in registers in the inner loop and stored after it (the stores to atom `j > i` do not touch it)
+- [ ] The float accumulation order fixed before `round64`
+
+**Lowering**
+- [ ] `lower_store`; loops with code after them; tuple loop states
+- [ ] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`
+
+**Finish**
+- [ ] Rust baseline `lj_f` with the same operation order; results agree bit for bit
+- [ ] Benchmark within 10% of Rust
+- [ ] `docs/TRACE_lj_F.md` from the real stages
