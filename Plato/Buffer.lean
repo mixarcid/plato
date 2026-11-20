@@ -189,6 +189,34 @@ def get (x : PackedArray α n) (k : ℕ) : α := x.1.read α (Storable.size α *
 /-- The buffer's size. -/
 @[simp] theorem size_val (x : PackedArray α n) : x.1.size = Storable.size α * n := x.2
 
+/-- `x` with element `k` set to `y`; unchanged if `k` is past the end. -/
+def set (x : PackedArray α n) (k : ℕ) (y : α) : PackedArray α n :=
+  ⟨x.1.write (Storable.size α * k) y, by simp⟩
+
+/-- Reading back the element just set. -/
+theorem get_set_same (x : PackedArray α n) {k : ℕ} (y : α) (h : k < n) : (x.set k y).get k = y := by
+  unfold get set
+  apply ByteArray.read_write_same
+  simp only [size_val]
+  have := Nat.mul_le_mul_left (Storable.size α) (Nat.succ_le_of_lt h)
+  rw [Nat.mul_succ] at this
+  exact this
+
+/-- Setting an element leaves the others unchanged. -/
+theorem get_set_ne (x : PackedArray α n) {k k' : ℕ} (y : α) (h : k' ≠ k) :
+    (x.set k y).get k' = x.get k' := by
+  unfold get set
+  apply ByteArray.read_write_disjoint
+  rcases Nat.lt_or_gt_of_ne h with h | h
+  · right
+    have := Nat.mul_le_mul_left (Storable.size α) (Nat.succ_le_of_lt h)
+    rw [Nat.mul_succ] at this
+    exact this
+  · left
+    have := Nat.mul_le_mul_left (Storable.size α) (Nat.succ_le_of_lt h)
+    rw [Nat.mul_succ] at this
+    exact this
+
 /-- The array of zero bytes. -/
 def zero (α : Type) [Storable α] (n : ℕ) : PackedArray α n := ⟨ByteArray.zeros (Storable.size α * n), by simp⟩
 
@@ -201,9 +229,45 @@ a compiled function's result needs no proof inside its term. -/
 def ofBuf (n : ℕ) (b : ByteArray) : PackedArray α n :=
   if h : b.size = Storable.size α * n then ⟨b, h⟩ else zero α n
 
+/-- Every element of the zero array is the value of zero bytes. -/
+theorem get_zero (k : ℕ) : (zero α n).get k = Storable.decode (Vector.replicate (Storable.size α) 0) := by
+  unfold get zero ByteArray.read
+  congr 1
+  ext i hi
+  simp only [ByteArray.readBytes, ByteArray.byteAt, Vector.getElem_ofFn, Vector.getElem_replicate]
+  split
+  · simp [ByteArray.zeros, ByteArray.getElem_eq_getElem_data]
+  · rfl
+
 /-- A buffer of the right size is read back unchanged. -/
 theorem ofBuf_val (x : PackedArray α n) : ofBuf n x.1 = x := by
   unfold ofBuf; exact dite_eq_left_of_eq_true (eq_true x.2) |>.trans rfl
+
+section Reals
+
+variable {e m : ℕ} [Storable (Flt e m)]
+
+/-- The real values of an array of floats, as a function of the index: the view of a flat real
+state. 0 past the end. -/
+noncomputable def toReals (x : PackedArray (Flt e m) n) : ℕ → ℝ := fun k => (x.get k).toReal
+
+theorem toReals_apply (x : PackedArray (Flt e m) n) (k : ℕ) : x.toReals k = (x.get k).toReal := rfl
+
+/-- Updating the real values at `k < n` with a float's value is setting element `k`. -/
+theorem update_toReals (x : PackedArray (Flt e m) n) {k : ℕ} (y : Flt e m) (h : k < n) :
+    Function.update x.toReals k y.toReal = (x.set k y).toReals := by
+  ext k'
+  by_cases hk : k' = k
+  · subst hk; simp [toReals, get_set_same _ _ h]
+  · simp [toReals, Function.update_apply, hk, get_set_ne _ _ hk]
+
+end Reals
+
+/-- The zero array of Float64 values reads as the zero function. -/
+theorem toReals_zero (n : ℕ) : (zero F64 n).toReals = 0 := by
+  ext k
+  rw [toReals_apply, get_zero]
+  exact Flt.toReal_zero false
 
 end PackedArray
 

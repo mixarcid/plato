@@ -113,8 +113,8 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `unflatten3`, `single_unflatten3`
 - [x] `plato_view`
 - [x] `add_single`, `sub_single`
-- [ ] `PackedArray.set` with get-after-set lemmas; zero array reads `+0.0`
-- [ ] Fold of flat states, with loop bounds in scope
+- [x] `PackedArray.set` with get-after-set lemmas; zero array reads `+0.0`
+- [x] Fold of flat states, with loop bounds in scope
 - [ ] `fn_to_mem` for written arrays and `PackedArray` loop states
 
 **Lowering**

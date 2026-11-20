@@ -52,4 +52,8 @@ plato_stage lj_F.s13 := lj_F.s12 by hoist_invariant
 
 plato_stage lj_F.s14 := lj_F.s13 by add_single
 
-#print axioms lj_F.s14.cert
+plato_approx lj_F.s15 := lj_F.s14 by round64
+
+plato_fold lj_F.s16 := lj_F.s15 size 3 * N
+
+#print axioms lj_F.s16.cert
