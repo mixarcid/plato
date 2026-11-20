@@ -296,6 +296,17 @@ def evalRfl (i : Inst) (val regs : Expr) : LowerM Expr := do
   let some env ← proofEnv? | return default
   rflFor (eqE optValT (mkApp4 (mkConst ``Inst.eval) (← get).memNow env.args regs (toExpr i)) (someE valT val))
 
+/-- `proveBound` in the local context without the hypotheses about the LLVM execution, which
+are large and say nothing about bounds. -/
+def proveBoundLocal (goal : Expr) : LowerM Expr := do
+  let lctx ← getLCtx
+  let llvm (e : Expr) := (e.find? fun t => t.isConst && (`Plato.LLVM).isPrefixOf t.constName!).isSome
+  let mut lctx' := lctx
+  for d in lctx do
+    if !d.isImplementationDetail && (← isProp d.type) && llvm (← instantiateMVars d.type) then
+      lctx' := lctx'.erase d.fvarId
+  withLCtx lctx' (← getLocalInstances) (proveBound goal)
+
 /-- The natural-number value `a` of a `UInt64` term `A` with a proof of `a = A.toNat`. Sums and
 products are proven below `2 ^ 64`; other terms are their own `toNat`. -/
 partial def natOfU64 (e : Expr) : LowerM (Expr × Expr) := do
@@ -311,14 +322,14 @@ partial def natOfU64 (e : Expr) : LowerM (Expr × Expr) := do
     let (x, px) ← natOfU64 a
     let (y, py) ← natOfU64 b
     let v ← mkAppM (if isAdd then ``HAdd.hAdd else ``HMul.hMul) #[x, y]
-    let h ← proveBound (← mkAppM ``LT.lt #[v, ← twoPow64])
+    let h ← proveBoundLocal (← mkAppM ``LT.lt #[v, ← twoPow64])
     return (v, ← mkAppM (if isAdd then ``add_eq_toNat else ``mul_eq_toNat) #[px, py, h])
   | _ => self
 
 /-- The proof that a load at `A` is inside the buffer `mem`. -/
 def loadBound (mem A : Expr) : LowerM Expr := do
   let (a, pa) ← natOfU64 A
-  let h ← proveBound (← mkAppM ``LE.le #[← mkAppM ``HAdd.hAdd #[a, mkNatLit 8],
+  let h ← proveBoundLocal (← mkAppM ``LE.le #[← mkAppM ``HAdd.hAdd #[a, mkNatLit 8],
     mkApp (mkConst ``ByteArray.size) mem])
   return mkAppN (mkConst ``load_bound) #[A, a, mem, pa, h]
 
@@ -420,7 +431,7 @@ def bufAccess (b A : Expr) : LowerM (Nat × Nat × Expr) := do
   if (← proofEnv?).isNone then return (blk, arg, default)
   let (a, pa) ← natOfU64 A
   let n := mkApp (mkConst ``ByteArray.size) I
-  let h ← proveBound (← mkAppM ``LE.le #[← mkAppM ``HAdd.hAdd #[a, mkNatLit 8], n])
+  let h ← proveBoundLocal (← mkAppM ``LE.le #[← mkAppM ``HAdd.hAdd #[a, mkNatLit 8], n])
   return (blk, arg, mkAppN (mkConst ``store_bound) #[A, a, n, b, pa, h, ← sizeProof b])
 
 /-- Whether a type is `F64`, up to reducible unfolding. -/
