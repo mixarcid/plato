@@ -56,4 +56,9 @@ plato_approx lj_F.s15 := lj_F.s14 by round64
 
 plato_fold lj_F.s16 := lj_F.s15 size 3 * N
 
-#print axioms lj_F.s16.cert
+plato_stage lj_F.s17 := lj_F.s16 by fn_to_mem
+
+
+plato_stage lj_F.s18 := lj_F.s17 by nat_to_u64
+
+#print axioms lj_F.s18.cert

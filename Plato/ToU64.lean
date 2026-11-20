@@ -67,12 +67,16 @@ partial def u64Nat (vars : U64Map) (e : Expr) : TacticM (Expr × Expr) := do
     return (U, ← mkAppM (if isAdd then ``add_eq_toNat else ``mul_eq_toNat) #[ha, hb, h])
   | _ => throwError "nat_to_u64: not a sum, product, literal or variable:{indentExpr e}"
 
-/-- Whether `e` mentions a read or a variable bound inside the term. -/
+/-- Whether `e` mentions a read, a write or a variable bound inside the term. -/
 def needsU64 (vars : U64Map) (e : Expr) : Bool :=
-  (e.find? fun t => t.isAppOfArity ``ByteArray.read 4 || vars.any fun (x, _, _, inner) => inner && x == t).isSome
+  (e.find? fun t => t.isAppOfArity ``ByteArray.read 4 || t.isAppOfArity ``ByteArray.write 5 ||
+    vars.any fun (x, _, _, inner) => inner && x == t).isSome
 
-/-- Converts a term of another type: each read `b.read α a` becomes `b.load α A`. Returns the new
-term and a proof of `e = e'`. -/
+mutual
+
+/-- Converts a term of another type: each read `b.read α a` becomes `b.load α A`, and each write
+`b.write a x` becomes `b.store A x`; an argument may be a loop, such as the buffer read back by
+`PackedArray.ofBuf`. Returns the new term and a proof of `e = e'`. -/
 partial def u64Val (vars : U64Map) (e : Expr) : TacticM (Expr × Expr) := do
   unless needsU64 vars e do return (e, ← mkEqRefl e)
   if e.isAppOfArity ``ByteArray.read 4 then
@@ -80,10 +84,20 @@ partial def u64Val (vars : U64Map) (e : Expr) : TacticM (Expr × Expr) := do
     let #[b, α, inst, _] := e.getAppArgs | unreachable!
     let e' := mkApp4 (mkConst ``ByteArray.load) b α inst A
     return (e', ← mkExpectedTypeHint (← mkCongrArg e.appFn! pa) (← mkEq e e'))
+  if e.isAppOfArity ``ByteArray.write 5 then
+    let #[α, inst, b, a, x] := e.getAppArgs | unreachable!
+    let (b', pb) ← u64Val vars b
+    let (A, pa) ← u64Nat vars a
+    let (x', px) ← u64Val vars x
+    let e' := mkApp5 (mkConst ``ByteArray.store) α inst b' A x'
+    -- `b'.store A x'` is `b'.write A.toNat x'` by definition.
+    let wr := mkApp2 (mkConst ``ByteArray.write) α inst
+    let pf ← mkCongr (← mkCongr (← mkCongrArg wr pb) pa) px
+    return (e', ← mkExpectedTypeHint pf (← mkEq e e'))
   match e with
   | .app f a =>
     let (f', pf) ← u64Val vars f
-    let (a', pa) ← u64Val vars a
+    let (a', pa) ← u64Tele vars a
     return (.app f' a', ← mkCongr pf pa)
   | _ => throwError "nat_to_u64: cannot convert{indentExpr e}"
 
@@ -137,13 +151,16 @@ partial def u64Tele (vars : U64Map) (e : Expr) : TacticM (Expr × Expr) := do
       return (← mkAppOptM ``Loop.rangeU64 #[S, L, H, init', body'], pf)
     u64Val vars e
 
+end
+
 /-- `nat_to_u64` (conv): binds `let n := N.toUInt64` for each natural-number variable `N` in
 context and converts the term's natural-number arithmetic, loops and reads to `UInt64`. Exact,
 given that nothing reaches `2 ^ 64`, which `discharge_bounds` proves. -/
 elab "nat_to_u64" : conv => withMainContext do
   let lhs ← instantiateMVars (← Conv.getLhs)
-  let ins := (← getLCtx).foldl (init := #[]) fun acc d =>
-    if !d.isImplementationDetail && d.type.isConstOf ``Nat then acc.push d.toExpr else acc
+  let mut ins := #[]
+  for d in ← getLCtx do
+    if !d.isImplementationDetail && (← instantiateMVars d.type).isConstOf ``Nat then ins := ins.push d.toExpr
   -- Each input `N` gets a `UInt64` variable `n` with `hN : N = n.toNat`.
   let rec go (k : ℕ) (vars : U64Map) : TacticM (Expr × Expr) := do
     if h : k < ins.size then
