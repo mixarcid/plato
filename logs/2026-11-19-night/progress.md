@@ -14,3 +14,4 @@ Rung 3, `lj_F`: design discussion with the user, started 20:00.
 - 6282090: `Points.lean` (`unflatten3`, `single_unflatten3`, `pt3_ne`, decidable `toReal` equality via `Flt.toRat`, `add_single` conv binding each state with a `let`), `plato_view`; `lj_F` reaches s14: two nested loops over a flat `ℕ → ℝ` state, six updates per pair.
 - Decision (6282090): the float distinctness precondition is componentwise on `toReal` values; the restrict's proof argument is a tactic block, since the term form timed out in unification.
 - 3e7bbda: `PackedArray.set`/`get_set_*`/`get_zero`, `toReals` view, fold of flat loop states (`plato_fold … size n`, bounds by `omega` with index `let` equations in scope); `lj_F` reaches s16, float code with `set`s.
+- d07a663: `fn_to_mem` for writes, `PackedArray` `let`s and loop states (via `Loop.range_map`), result read back by `ofBuf`; `nat_to_u64` turns writes into `store`; `lj_F` reaches s18.

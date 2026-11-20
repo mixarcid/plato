@@ -115,7 +115,7 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `add_single`, `sub_single`
 - [x] `PackedArray.set` with get-after-set lemmas; zero array reads `+0.0`
 - [x] Fold of flat states, with loop bounds in scope
-- [ ] `fn_to_mem` for written arrays and `PackedArray` loop states
+- [x] `fn_to_mem` for written arrays and `PackedArray` loop states; `nat_to_u64` stores
 
 **Lowering**
 - [ ] `lower_store`; loops whose state is a buffer in memory
