@@ -20,6 +20,8 @@ class Storable (α : Type) where
   decode : Vector UInt8 size → α
   /-- Decoding the bytes of a value gives the value back. -/
   decode_encode : ∀ x, decode (encode x) = x
+  /-- Encoding the value of some bytes gives the bytes back: every byte pattern is a value. -/
+  encode_decode : ∀ v, encode (decode v) = v
 
 end Plato
 
@@ -125,6 +127,48 @@ theorem read_write_disjoint {α β : Type} [Storable α] [Storable β] (b : Byte
     (x : α) (h : a + Storable.size α ≤ a' ∨ a' + Storable.size β ≤ a) : (b.write a x).read β a' = b.read β a' := by
   simp only [read, write, readBytes_writeBytes_disjoint _ _ _ _ h]
 
+/-- Two buffers of the same size with the same bytes are equal. -/
+theorem ext_byteAt {b b' : ByteArray} (hs : b.size = b'.size) (h : ∀ j, b.byteAt j = b'.byteAt j) :
+    b = b' := by
+  cases b with | mk d => cases b' with | mk d' =>
+  congr 1
+  apply Array.ext hs
+  intro i h1 h2
+  have := h i
+  simp only [byteAt, ByteArray.size, h1, h2, dite_true] at this
+  exact this
+
+/-- Writing back the bytes already there leaves the buffer unchanged. -/
+theorem writeBytes_readBytes_self (b : ByteArray) (a n : ℕ) : b.writeBytes a (b.readBytes a n) = b := by
+  by_cases hfit : a + n ≤ b.size
+  · refine ext_byteAt (by simp) fun j => ?_
+    rw [byteAt_writeBytes]
+    split
+    · simp only [readBytes, Vector.getElem_ofFn]; congr 1; omega
+    · rfl
+  · exact writeBytes_of_not_fit _ _ _ hfit
+
+/-- A second write to the same bytes replaces the first. -/
+theorem writeBytes_writeBytes_same (b : ByteArray) (a : ℕ) {n : ℕ} (v w : Vector UInt8 n) :
+    (b.writeBytes a v).writeBytes a w = b.writeBytes a w := by
+  refine ext_byteAt (by simp) fun j => ?_
+  simp only [byteAt_writeBytes, size_writeBytes]
+  by_cases h : a + n ≤ b.size ∧ a ≤ j ∧ j < a + n <;> simp [h]
+
+/-- Writes to disjoint bytes commute. -/
+theorem writeBytes_comm (b : ByteArray) (a a' : ℕ) {n n' : ℕ} (v : Vector UInt8 n) (w : Vector UInt8 n')
+    (h : a + n ≤ a' ∨ a' + n' ≤ a) :
+    (b.writeBytes a v).writeBytes a' w = (b.writeBytes a' w).writeBytes a v := by
+  refine ext_byteAt (by simp) fun j => ?_
+  simp only [byteAt_writeBytes, size_writeBytes]
+  by_cases h1 : a + n ≤ b.size ∧ a ≤ j ∧ j < a + n <;>
+    by_cases h2 : a' + n' ≤ b.size ∧ a' ≤ j ∧ j < a' + n' <;> simp [h1, h2]
+  omega
+
+/-- Writing back the value already there leaves the buffer unchanged. -/
+theorem write_read_self {α : Type} [Storable α] (b : ByteArray) (a : ℕ) : b.write a (b.read α a) = b := by
+  simp only [write, read, Storable.encode_decode, writeBytes_readBytes_self]
+
 /-- A write that does not fit leaves the buffer unchanged. -/
 theorem write_of_not_fit {α : Type} [Storable α] (b : ByteArray) (a : ℕ) (x : α)
     (h : ¬ a + Storable.size α ≤ b.size) : b.write a x = b :=
@@ -154,12 +198,29 @@ theorem u64OfBytes_u64Bytes (u : UInt64) : u64OfBytes (u64Bytes u) = u := by
     List.getElem_toArray, List.getElem_cons_zero, List.getElem_cons_succ]
   omega
 
+theorem u64Bytes_u64OfBytes (v : Vector UInt8 8) : u64Bytes (u64OfBytes v) = v := by
+  have h0 := v[0].toNat_lt; have h1 := v[1].toNat_lt; have h2 := v[2].toNat_lt
+  have h3 := v[3].toNat_lt; have h4 := v[4].toNat_lt; have h5 := v[5].toNat_lt
+  have h6 := v[6].toNat_lt; have h7 := v[7].toNat_lt
+  have hs : (u64OfBytes v).toNat = v[0].toNat + 256 * v[1].toNat + 65536 * v[2].toNat +
+      16777216 * v[3].toNat + 4294967296 * v[4].toNat + 1099511627776 * v[5].toNat +
+      281474976710656 * v[6].toNat + 72057594037927936 * v[7].toNat := by
+    simp only [u64OfBytes, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt (by omega)
+  ext i hi
+  match i, hi with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ =>
+    simp only [u64Bytes, hs, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
+      List.getElem_cons_succ, UInt8.toNat_ofNat']
+    omega
+
 /-- `UInt64`, stored little-endian. -/
 instance : Storable UInt64 where
   size := 8
   encode := u64Bytes
   decode := u64OfBytes
   decode_encode := u64OfBytes_u64Bytes
+  encode_decode := u64Bytes_u64OfBytes
 
 /-- `F64`, stored as the little-endian bytes of its bits. -/
 instance : Storable F64 where
@@ -167,6 +228,7 @@ instance : Storable F64 where
   encode x := u64Bytes x.toUInt64
   decode v := F64.ofUInt64 (u64OfBytes v)
   decode_encode x := by simp only [u64OfBytes_u64Bytes]; rfl
+  encode_decode v := u64Bytes_u64OfBytes v
 
 @[simp] theorem size_u64 : Storable.size UInt64 = 8 := rfl
 
@@ -213,6 +275,29 @@ theorem get_set_ne (x : PackedArray α n) {k k' : ℕ} (y : α) (h : k' ≠ k) :
     rw [Nat.mul_succ] at this
     exact this
   · left
+    have := Nat.mul_le_mul_left (Storable.size α) (Nat.succ_le_of_lt h)
+    rw [Nat.mul_succ] at this
+    exact this
+
+/-- Setting an element to its value leaves the array unchanged. -/
+theorem set_get_self (x : PackedArray α n) (k : ℕ) : x.set k (x.get k) = x :=
+  Subtype.ext (ByteArray.write_read_self _ _)
+
+/-- A second set of the same element replaces the first. -/
+theorem set_set_same (x : PackedArray α n) (k : ℕ) (y z : α) : (x.set k y).set k z = x.set k z :=
+  Subtype.ext (ByteArray.writeBytes_writeBytes_same _ _ _ _)
+
+/-- Sets of different elements commute. -/
+theorem set_set_comm (x : PackedArray α n) {k k' : ℕ} (y z : α) (h : k ≠ k') :
+    (x.set k y).set k' z = (x.set k' z).set k y := by
+  apply Subtype.ext
+  apply ByteArray.writeBytes_comm
+  rcases Nat.lt_or_gt_of_ne h with h | h
+  · left
+    have := Nat.mul_le_mul_left (Storable.size α) (Nat.succ_le_of_lt h)
+    rw [Nat.mul_succ] at this
+    exact this
+  · right
     have := Nat.mul_le_mul_left (Storable.size α) (Nat.succ_le_of_lt h)
     rw [Nat.mul_succ] at this
     exact this
