@@ -124,5 +124,5 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 
 **Finish**
 - [x] Rust baseline `lj_f` with the same operation order; results agree bit for bit
-- [ ] Benchmark within 10% of Rust
-- [ ] `docs/TRACE_lj_F.md` from the real stages
+- [x] Benchmark within 10% of Rust
+- [x] `docs/TRACE_lj_F.md` from the real stages
