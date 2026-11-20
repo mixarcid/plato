@@ -32,6 +32,10 @@ noncomputable def unflatten_pos : (ℝ^(N*3)) → (Fin N → ℝ^3) :=
 noncomputable def flatten_U (U: Positions N → ℝ) : (ℝ^(N*3)) → ℝ :=
   fun x => U (unflatten_pos x)
 
+/-- The force on each particle: minus the gradient of the energy, through the same flattening as `NewtonForward`. -/
+noncomputable def lj_F (σ ε : Matrix (Fin N) (Fin N) ℝ) (pos : Positions N) : Positions N :=
+  unflatten_pos (-(∇ (flatten_U (lj_U σ ε)) (flatten_pos pos)))
+
 def NewtonForward (U : (ℝ^(N*3)) → ℝ) (initPos initVeloc : ℝ^(N*3)) : Type :=
   { x : ℝ → ℝ^(N*3) //
     x 0 = initPos ∧
