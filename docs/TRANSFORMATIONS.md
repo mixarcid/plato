@@ -56,7 +56,8 @@ All of these act on real-number expressions and must run before the float conver
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
 | [`grad_symbolic`](../Plato/Deriv.lean) | closes `HasDerivAt F D x` for a closed-form `F : ℝ → ℝ` (constants, the variable, `+`, `-`, negation, `*`, `/`, `^ n`): builds a derivative `D'` with one lemma per construct and leaves `D' = D` and `d ≠ 0` for each nonconstant denominator | proven, exact | driver | 3 |
-| [`neg_grad_pair_sum`](../Plato/Gradient.lean) | minus the gradient of `∑ i, ∑ j with i < j, φ i j (‖p i - p j‖²)` over flattened points becomes `∑ i, ∑ j with i < j` of `Pi.single i f - Pi.single j f` with `f = -2 φ' (p i - p j)`: each pair's force computed once, added to `i` and subtracted from `j`. Unflattening is resolved inside the lemma (`invFun_flatten`) | proven, exact, given `φ i j` differentiable at each pair's squared distance | lemma | 3 |
+| [`neg_grad_pair_sum`](../Plato/Gradient.lean) | minus the gradient of `∑ i, ∑ j with i < j, φ i j (‖p i - p j‖²)` over flattened points becomes `∑ i, ∑ j with i < j` of `Pi.single i f - Pi.single j f` with `f = c i j • (p i - p j)`: each pair's force computed once, added to `i` and subtracted from `j`. Unflattening is resolved inside the lemma (`invFun_flatten`); `unflatten_flatten` removes the outer one | proven, exact, given `HasDerivAt (φ i j) (-c i j / 2)` at each pair's squared distance | lemma | 3 |
+| [`pair_force hd using c`](../Plato/PairForce.lean) | applies `neg_grad_pair_sum` to the first `-(∇ F x)`: finds `φ` by abstracting `‖P i - P j‖ ^ 2` in the summand, proves each `HasDerivAt` with `grad_symbolic`, `field_simp` and `ring`, with `t ≠ 0` from the distinctness hypothesis `hd` | proven, exact | conv tactic | 3 |
 
 The differentiability condition is an [open question](SPEC.md#open-questions): Lennard-Jones is not differentiable where two particles coincide.
 

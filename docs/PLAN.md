@@ -105,8 +105,9 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `neg_grad_pair_sum`: minus the gradient of a pair sum as a sum over pairs `i < j` of two-entry updates
 - [x] `neg_grad_pair_sum` with a chosen coefficient `c`; `unflatten_flatten`
 - [x] `grad_symbolic`: derivative and `HasDerivAt` proof of a closed-form `ℝ → ℝ` function
-- [ ] `pair_force using c`
-- [ ] Distinct particles as a `plato_restrict` precondition over the reals; decidable float form
+- [x] `pair_force using c`
+- [x] Distinct particles as a `plato_restrict` precondition over the reals
+- [ ] Decidable float form of distinctness
 
 **Array results** ([SPEC](SPEC.md#array-results))
 - [ ] `single_unflatten3`, `sum_single`; the sum split at the `Finset` level

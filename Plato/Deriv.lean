@@ -93,14 +93,14 @@ partial def derive (t x e : Expr) : MetaM (Expr × Expr × Array MVarId) := do
     let hx ← mkFreshExprMVar (← mkAppM ``Ne #[bx, ← mkNumeral (mkConst ``Real) 0])
     let p := mkAppN (mkConst ``div) #[← fn a, ← fn b, da, db, x, pa, pb, hx]
     let num ← mkAppM ``HSub.hSub #[← mkAppM ``HMul.hMul #[da, bx], ← mkAppM ``HMul.hMul #[ax, db]]
-    let D ← mkAppM ``HDiv.hDiv #[num, ← mkAppM ``HPow.hPow #[bx, mkNatLit 2]]
+    let D ← mkAppM ``HDiv.hDiv #[num, ← mkAppM ``HPow.hPow #[bx, ← mkNumeral (mkConst ``Nat) 2]]
     return (D, p, ga ++ gb |>.push hx.mvarId!)
   | (``HPow.hPow, #[_, nT, _, _, a, n]) =>
     unless nT.isConstOf ``Nat do throwError "grad_symbolic: not a natural power:{indentExpr e}"
     let (da, pa, ga) ← derive t x a
     let some k ← (evalNat n).run | throwError "grad_symbolic: not a numeral exponent:{indentExpr n}"
     let nR ← mkAppOptM ``Nat.cast #[mkConst ``Real, none, n]
-    let D ← mkAppM ``HMul.hMul #[← mkAppM ``HMul.hMul #[nR, ← mkAppM ``HPow.hPow #[at_ a, mkNatLit (k - 1)]], da]
+    let D ← mkAppM ``HMul.hMul #[← mkAppM ``HMul.hMul #[nR, ← mkAppM ``HPow.hPow #[at_ a, (← mkNumeral (mkConst ``Nat) (k - 1))]], da]
     return (D, mkAppN (mkConst ``pow) #[← fn a, da, x, n, pa], ga)
   | _ => throwError "grad_symbolic: cannot differentiate{indentExpr e}"
 
@@ -108,9 +108,9 @@ partial def derive (t x e : Expr) : MetaM (Expr × Expr × Array MVarId) := do
 derivative `D'` and its proof, and leaves the goal `D' = D` and a goal `d ≠ 0` for each
 denominator. Exact. -/
 elab "grad_symbolic" : tactic => liftMetaTactic fun g => do
-  let ty ← instantiateMVars (← g.getType)
+  let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations.headBeta
   unless ty.isAppOf ``HasDerivAt && ty.getAppNumArgs ≥ 3 do
-    throwError "grad_symbolic: the goal is not HasDerivAt F D x"
+    throwError "grad_symbolic: the goal is not HasDerivAt F D x:{indentExpr ty}"
   let args := ty.getAppArgs
   let (F, D, x) := (args[args.size - 3]!, args[args.size - 2]!, args[args.size - 1]!)
   let F ← etaExpand F.headBeta

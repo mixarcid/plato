@@ -17,5 +17,10 @@ plato_stage lj_F.s2 := lj_F.s1 by
 plato_restrict lj_F.s3 := lj_F.s2 via fun (N : ℕ) (σ ε : Matrix (Fin N) (Fin N) ℝ) (pos : Positions N)
     (_hd : ∀ i j : Fin N, i < j → pos i ≠ pos j) => lj_F.s2 N σ ε pos
 
-set_option pp.proofs true in
-#print lj_F.s3
+
+plato_stage lj_F.s4 := lj_F.s3 by
+  pair_force _hd using fun i j t => 24 * ε i j * (2 * (σ i j ^ 2 / t) ^ 6 - (σ i j ^ 2 / t) ^ 3) / t
+
+plato_stage lj_F.s5 := lj_F.s4 by simp only [unflatten_flatten]
+
+#print axioms lj_F.s5.cert
