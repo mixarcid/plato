@@ -88,17 +88,17 @@ theorem sum_mul_single_fpe (f : Fin d → ℝ) (i : Fin N) (k : Fin (N * d)) :
   · simp [h]
 
 /-- Minus the gradient of a pair sum `∑ i, ∑ j with i < j, φ i j (‖p i - p j‖ ^ 2)`, at flattened
-points `pos`: each pair adds `-2 φ'(r²) (pos i - pos j)` to point `i` and subtracts it from point
-`j`. Exact; needs `φ i j` differentiable at each pair's squared distance. -/
-theorem neg_grad_pair_sum (φ : Fin N → Fin N → ℝ → ℝ) (φ' : Fin N → Fin N → ℝ)
+points `pos`: each pair adds `c i j • (pos i - pos j)` to point `i` and subtracts it from point `j`.
+Exact; needs `HasDerivAt (φ i j) (-c i j / 2)` at each pair's squared distance. -/
+theorem neg_grad_pair_sum (φ : Fin N → Fin N → ℝ → ℝ) (c : Fin N → Fin N → ℝ)
     (pos : Fin N → EuclideanSpace ℝ (Fin d))
-    (h : ∀ i j, i < j → HasDerivAt (φ i j) (φ' i j) (‖pos i - pos j‖ ^ 2)) :
+    (h : ∀ i j, i < j → HasDerivAt (φ i j) (-c i j / 2) (‖pos i - pos j‖ ^ 2)) :
     -(∇ (fun x => (fun p : Fin N → EuclideanSpace ℝ (Fin d) => ∑ i, ∑ j with i < j, φ i j (‖p i - p j‖ ^ 2))
         (Function.invFun (fun (p : Fin N → EuclideanSpace ℝ (Fin d)) =>
           (WithLp.toLp 2 fun i => p i.divNat i.modNat : EuclideanSpace ℝ (Fin (N * d)))) x))
       (WithLp.toLp 2 fun i => pos i.divNat i.modNat)) =
     WithLp.toLp 2 fun k => (∑ i, ∑ j with i < j,
-      (Pi.single i ((-2 * φ' i j) • (pos i - pos j)) - Pi.single j ((-2 * φ' i j) • (pos i - pos j)) :
+      (Pi.single i (c i j • (pos i - pos j)) - Pi.single j (c i j • (pos i - pos j)) :
         Fin N → EuclideanSpace ℝ (Fin d))) k.divNat k.modNat := by
   set x : EuclideanSpace ℝ (Fin (N * d)) := WithLp.toLp 2 fun i => pos i.divNat i.modNat with hxdef
   have hx : ∀ i c, x (finProdFinEquiv (i, c)) = pos i c := by
@@ -108,7 +108,7 @@ theorem neg_grad_pair_sum (φ : Fin N → Fin N → ℝ → ℝ) (φ' : Fin N �
     intro i j; rw [EuclideanSpace.norm_sq_eq]; simp [hx]
   have hterm : ∀ i j, i < j → HasFDerivAt (fun x : EuclideanSpace ℝ (Fin (N * d)) =>
       φ i j (∑ c : Fin d, (x (finProdFinEquiv (i, c)) - x (finProdFinEquiv (j, c))) ^ 2))
-      (φ' i j • ∑ c : Fin d, (2 * (x (finProdFinEquiv (i, c)) - x (finProdFinEquiv (j, c)))) •
+      ((-c i j / 2) • ∑ c : Fin d, (2 * (x (finProdFinEquiv (i, c)) - x (finProdFinEquiv (j, c)))) •
         (EuclideanSpace.proj (𝕜 := ℝ) (finProdFinEquiv (i, c)) -
           EuclideanSpace.proj (𝕜 := ℝ) (finProdFinEquiv (j, c)))) x := by
     intro i j hij
@@ -133,5 +133,14 @@ theorem neg_grad_pair_sum (φ : Fin N → Fin N → ℝ → ℝ) (φ' : Fin N �
   · subst hi; simp [hjj]; ring
   · subst hjj; simp [hi]; ring
   · simp [hi, hjj]
+
+/-- Unflattening a flattened family of points gives it back. -/
+theorem unflatten_flatten (G : Fin N → EuclideanSpace ℝ (Fin d)) :
+    Function.invFun (fun (p : Fin N → EuclideanSpace ℝ (Fin d)) =>
+        (WithLp.toLp 2 fun i => p i.divNat i.modNat : EuclideanSpace ℝ (Fin (N * d))))
+      (WithLp.toLp 2 fun k => G k.divNat k.modNat) = G := by
+  rw [invFun_flatten]
+  funext i; ext c
+  simp [fpe_divNat, fpe_modNat]
 
 end Plato
