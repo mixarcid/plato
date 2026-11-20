@@ -56,15 +56,16 @@ plato_approx lj_F.s15 := lj_F.s14 by round64
 
 plato_fold lj_F.s16 := lj_F.s15 size 3 * N
 
-plato_stage lj_F.s17 := lj_F.s16 by fn_to_mem
+plato_stage lj_F.s17 := lj_F.s16 by promote_slots
 
+plato_stage lj_F.s18 := lj_F.s17 by fn_to_mem
 
-plato_stage lj_F.s18 := lj_F.s17 by nat_to_u64
+plato_stage lj_F.s19 := lj_F.s18 by nat_to_u64
 
-plato_lower lj_F.s19 := lj_F.s18 as "lj_F"
+plato_lower lj_F.s20 := lj_F.s19 as "lj_F"
 
-/-- `lj_F`, compiled: equal to `lj_F.s19`, and runs JIT-compiled native code. -/
-plato_native lj_F_compiled := lj_F.s19
+/-- `lj_F`, compiled: equal to `lj_F.s20`, and runs JIT-compiled native code. -/
+plato_native lj_F_compiled := lj_F.s20
 
 #print axioms lj_F_compiled.cert
 
