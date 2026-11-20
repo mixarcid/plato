@@ -1,6 +1,7 @@
 import PlatoTests.Float
 import PlatoTests.Buffer
 import PlatoTests.Gradient
+import PlatoTests.Deriv
 import PlatoTests.Certificate
 import PlatoTests.Algebra
 import PlatoTests.Session
