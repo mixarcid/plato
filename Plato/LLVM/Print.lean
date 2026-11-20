@@ -46,7 +46,7 @@ def Inst.print : Inst → String
   | .ibin op a b => s!"{op.print} i64 {a.print}, {b.print}"
   | .icmpUlt a b => s!"icmp ult i64 {a.print}, {b.print}"
   | .gep p i => s!"getelementptr i8, ptr {p.print}, i64 {i.print}"
-  | .loadF64 p => s!"load double, ptr {p.print}"
+  | .loadF64 p => s!"load double, ptr {p.print}, align 1"
 
 /-- A `phi` in LLVM syntax, with its destination. -/
 def Phi.print (p : Phi) : String :=
@@ -59,9 +59,10 @@ def Term.print : Term → String
   | .br b => s!"br label %bb{b}"
   | .condBr c t e => s!"br i1 {c.print}, label %bb{t}, label %bb{e}"
 
-/-- A function in LLVM syntax. -/
+/-- A function in LLVM syntax. Pointer parameters are `noalias`: each points to its own buffer. -/
 def Func.print (f : Func) : String :=
-  let params := ", ".intercalate <| f.params.zipIdx.map fun (t, i) => s!"{t.print} %a{i}"
+  let params := ", ".intercalate <| f.params.zipIdx.map fun (t, i) =>
+    if t == .ptr then s!"ptr noalias %a{i}" else s!"{t.print} %a{i}"
   let blocks := f.blocks.zipIdx.map fun (b, i) =>
     let phis := b.phis.map fun p => s!"  {p.print}\n"
     let insts := b.insts.map fun (d, inst) => s!"  %r{d} = {inst.print}\n"
@@ -71,15 +72,17 @@ def Func.print (f : Func) : String :=
 /-- The name of a function's entry point. -/
 def Func.entryName (f : Func) : String := f.name ++ "_entry"
 
-/-- The entry point `void NAME_entry(ptr %args, ptr %ret, ptr %mem)`, the one calling convention
-of Plato's JIT runtime: it reads each scalar argument's bits from `args`, passes the buffer
-`mem` as the pointer argument, calls the function, and writes the result's bits to `ret`. -/
+/-- The entry point `void NAME_entry(ptr %args, ptr %ret, ptr %bufs)`, the one calling convention
+of Plato's JIT runtime: it reads each scalar argument's bits from `args`, in order, and each
+pointer argument from `bufs`, in order, calls the function, and writes the result's bits to `ret`. -/
 def Func.printEntry (f : Func) : String :=
-  let loads := String.join <| f.params.zipIdx.map fun (t, i) =>
-    if t == .ptr then s!"  %a{i} = getelementptr i8, ptr %mem, i64 0\n" else
-    s!"  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load {t.print}, ptr %p{i}\n"
+  let (loads, _, _) := f.params.zipIdx.foldl (init := ("", 0, 0)) fun (acc, ns, nb) (t, i) =>
+    if t == .ptr then
+      (acc ++ s!"  %p{i} = getelementptr ptr, ptr %bufs, i64 {nb}\n  %a{i} = load ptr, ptr %p{i}\n", ns, nb + 1)
+    else
+      (acc ++ s!"  %p{i} = getelementptr i64, ptr %args, i64 {ns}\n  %a{i} = load {t.print}, ptr %p{i}\n", ns + 1, nb)
   let args := ", ".intercalate <| f.params.zipIdx.map fun (t, i) => s!"{t.print} %a{i}"
-  s!"define void @{f.entryName}(ptr %args, ptr %ret, ptr %mem) \{\n" ++ loads ++
+  s!"define void @{f.entryName}(ptr %args, ptr %ret, ptr %bufs) \{\n" ++ loads ++
     s!"  %r = call {f.retTy.print} @{f.name}({args})\n  store {f.retTy.print} %r, ptr %ret\n  ret void\n}\n"
 
 /-- The module compiled by the JIT runtime: the function and its entry point. -/

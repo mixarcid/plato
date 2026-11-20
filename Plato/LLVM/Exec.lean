@@ -95,12 +95,12 @@ theorem runInsts_cons {d : Nat} {i : Inst} {rest : List (Nat × Inst)} {regs : R
     runInsts mem args ((d, i) :: rest) regs = runInsts mem args rest (regs.set d v) := by
   simp only [runInsts, h]
 
-/-- A load from the buffer at `0 + a`, the pointer argument moved by `a` bytes, inside the
-buffer. -/
-theorem eval_loadF64 {p : Operand} {regs : Regs} {a : UInt64}
-    (hp : p.eval args regs = some (.ptr (0 + a))) (hb : a.toNat + 8 ≤ mem.size) :
-    (Inst.loadF64 p).eval mem args regs = some (.f64 (mem.loadF64 a)) := by
-  simp only [Inst.eval, hp, UInt64.zero_add, load, hb, ite_true]
+/-- A load at byte `a` of block `blk`, holding the buffer `b`, with the eight bytes inside. -/
+theorem eval_loadF64 {p : Operand} {regs : Regs} {blk : Nat} {b : ByteArray} {a : UInt64}
+    (hp : p.eval args regs = some (.ptr blk (0 + a))) (hm : mem blk = some b)
+    (hb : a.toNat + 8 ≤ b.size) :
+    (Inst.loadF64 p).eval mem args regs = some (.f64 (b.load F64 a)) := by
+  simp only [Inst.eval, hp, UInt64.zero_add, load, hm, hb, ite_true]
 
 /-- A loop, proven once. The header `hdr` at block `H` sets its `phi`s to `asg i s` for the
 counter `i` and state `s`, compares the counter register `ri` with `hi` into `rc`, and branches

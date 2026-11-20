@@ -25,7 +25,7 @@ bb0:
 #eval IO.print addMul.print
 
 example (x y : F64) :
-    call addMul ByteArray.empty [.f64 x, .f64 y] 1 = some (.f64 ((x + y) * F64.ofUInt64 0x4000000000000000)) := rfl
+    call addMul (Mem.ofList []) [.f64 x, .f64 y] 1 = some (.f64 ((x + y) * F64.ofUInt64 0x4000000000000000)) := rfl
 
 /-! The translator reports the first construct that is not Base. -/
 

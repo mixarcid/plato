@@ -1,9 +1,9 @@
-import Plato.Mem
+import Plato.Buffer
 
 /-!
 `discharge_bounds`: the tactic that proves the bounds a lowering step needs, such as an index
-below an array's length or an address below `2^64`. It unfolds local `let`s, rewrites sizes of
-concatenated and packed arrays, adds `c * a + c ≤ c * b` for each product `c * a` (in the goal or a hypothesis) whose factor `a` has a
+below an array's length or an address below `2^64`. It unfolds local `let`s, rewrites the sizes
+of packed arrays' buffers, adds `c * a + c ≤ c * b` for each product `c * a` (in the goal or a hypothesis) whose factor `a` has a
 hypothesis `a < b` (the one nonlinear fact index arithmetic needs), and calls `omega`. See
 `discharge_bounds` in `docs/TRANSFORMATIONS.md`.
 -/
@@ -11,9 +11,6 @@ hypothesis `a < b` (the one nonlinear fact index arithmetic needs), and calls `o
 namespace Plato
 
 open Lean Meta Elab Tactic
-
-/-- The size of an array's bytes, for rewriting the size of a concatenation. -/
-@[simp] theorem F64Array.size_val {n : ℕ} (x : F64Array n) : x.1.size = 8 * n := x.2
 
 /-- `c * a + c ≤ c * b` from `a < b`: the bound on a product with a loop index. -/
 theorem mul_add_le_of_lt {a b : ℕ} (c : ℕ) (h : a < b) : c * a + c ≤ c * b := by
@@ -44,8 +41,7 @@ elab "discharge_bounds" : tactic => do
     let ty ← zetaReduce (← instantiateMVars (← g.getType))
     g.replaceTargetDefEq ty
   replaceMainGoal [g]
-  evalTactic (← `(tactic| try simp only [ByteArray.size_append, F64Array.size_val, Mem.pack, List.foldl_cons, List.foldl_nil,
-    ByteArray.size_empty] at *))
+  evalTactic (← `(tactic| try simp only [PackedArray.size_val, size_f64, size_u64] at *))
   withMainContext do
     let lctx ← getLCtx
     -- The products in the goal and in the hypotheses, where `let` equations put them.

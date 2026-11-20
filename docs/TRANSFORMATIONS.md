@@ -108,7 +108,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 | [`Round64`, `Round32`](../Plato/Round.lean) | wraps one real arithmetic result in rounding; `plato_approx … by round64` applies it at every operation, innermost first, one certificate step per place | approximation | driver | 1 |
 | [`real_to_float`](../Plato/Fold.lean) | after rounding, folds each "round of a real operation on float values" into the float operation, which is equal by definition, and turns each `let` into a float, top-down; `plato_fold` | exact | driver | 1 |
 | [`const_exact`](../Plato/Fold.lean) | a natural-number literal below 2^53, such as `4` or `0`, becomes a float constant; the side conditions are proven by `decide` | exact | driver | 1 |
-| [`nat_to_u64`](../Plato/ToU64.lean) | each natural-number input `N` becomes `let n := N.toUInt64`; natural-number `let`s, sums, products and `Loop.range` become their `UInt64` versions, and `mem.readF64 a` becomes `mem.loadF64 A` | exact, given each sum and product is below `2 ^ 64`, proven by `discharge_bounds` from the loop bounds and the precondition | driver | 2 |
+| [`nat_to_u64`](../Plato/ToU64.lean) | each natural-number input `N` becomes `let n := N.toUInt64`; natural-number `let`s, sums, products and `Loop.range` become their `UInt64` versions, and each buffer read `b.read α a` becomes `b.load α A` | exact, given each sum and product is below `2 ^ 64`, proven by `discharge_bounds` from the loop bounds and the precondition | driver | 2 |
 | `real_to_int_floor` | `⌊x⌋` for a float-valued `x` becomes a float-to-integer conversion, for cell indices | exact, given `x` in range | lemma | 5 |
 
 ## Data in memory
@@ -116,7 +116,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
 | [`vec_to_scalars`](../examples/lj_pair_U.lean) | a small fixed-size vector argument, such as a point in ℝ^3, becomes separate scalar arguments: a restriction whose encoding builds the vector `!₂[x, y, z]`, then `simp` reads off its components | exact | lemma | 1 |
-| [`fn_to_mem`](../Plato/ToMem.lean) | each read `x.get k` of an `F64Array` input becomes `mem.readF64 (off + 8 * k)`, where `mem := Mem.pack [x₀.1, x₁.1, …]` packs the inputs in order and `off` is the total size of the arrays before `x`; the bounds come from `discharge_bounds` | exact, given each index is below its array's length | driver | 2 |
+| [`fn_to_mem`](../Plato/ToMem.lean) | each read `x.get k` of a `PackedArray` input becomes `x.1.read α (s * k)`, a read of the array's own buffer, with the element size `s` as a literal; equal by definition, so the kernel checks it by unfolding | exact | driver | 2 |
 | `build_to_mem` | an output array defined by a function of the index becomes a loop of writes into a region of the buffer | exact, given the region is disjoint from what is still read | driver | 3 |
 | `update_in_place` | an array that is replaced by a new version of itself, with the old version not used again, is updated in the same region | exact, given the old version is dead | lemma | 4 |
 | `aos_to_soa` | stores `x y z x y z …` as three separate arrays | exact | lemma | optional |
@@ -131,7 +131,7 @@ The translator from Base to LLVM, `plato_lower`. It runs twice: once to emit the
 | [`lower_op`](../Plato/LLVM/Lower.lean) | a float or `UInt64` operation becomes one LLVM instruction computed where its `let` binds it, a repeated term reuses its register, a constant is its bit pattern | exact | translator | 1 |
 | `lower_if` | a conditional becomes a branch and a merge point | exact | translator | 2 |
 | [`lower_loop`](../Plato/LLVM/Lower.lean) | a `Loop.rangeU64` in tail position becomes a header, body and exit; the header's `phi`s carry the counter, the state and every value the body or continuation reads | exact | translator | 2 |
-| [`lower_load`](../Plato/LLVM/Lower.lean) | `mem.loadF64 a` becomes `getelementptr` on the buffer argument and `load double`; the address is proven inside the buffer | exact | translator | 2 |
+| [`lower_load`](../Plato/LLVM/Lower.lean) | `b.load F64 a` becomes `getelementptr` on `b`'s pointer argument and `load double`; `b` is a memory block of its own, and the address is proven inside it | exact | translator | 2 |
 | `lower_store` | a memory write becomes an address computation and a `store` | exact | translator | 3 |
 | `lower_call` | a call to another Base function becomes an LLVM `call` | exact | translator | 3 |
 | `lower_extern` | a POSIX-level operation on the `World` becomes a call to the external function | exact | translator | 4 |

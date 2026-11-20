@@ -38,15 +38,18 @@ LEAN_EXPORT uint64_t plato_rt_load(uint64_t key, b_lean_obj_arg path, b_lean_obj
   return (uint64_t)(uintptr_t)f;
 }
 
-/* Calls the entry point `void entry(const i64 *args, i64 *ret, uint8_t *mem)` on the bits in
-   `args` and the bytes of `mem`. */
-LEAN_EXPORT uint64_t plato_rt_call(uint64_t entry, b_lean_obj_arg args, b_lean_obj_arg mem) {
+/* Calls the entry point `void entry(const i64 *args, i64 *ret, uint8_t **bufs)` on the bits in
+   `args` and the bytes of each buffer of the array `bufs`. */
+LEAN_EXPORT uint64_t plato_rt_call(uint64_t entry, b_lean_obj_arg args, b_lean_obj_arg bufs) {
   if (entry == 0) {
     fprintf(stderr, "plato: calling a compiled function that failed to load\n");
     abort();
   }
+  size_t n = lean_array_size(bufs);
+  uint8_t *ptrs[n > 0 ? n : 1];
+  for (size_t k = 0; k < n; k++) ptrs[k] = lean_sarray_cptr(lean_array_get_core(bufs, k));
   int64_t r;
-  ((void (*)(const int64_t *, int64_t *, uint8_t *))(uintptr_t)entry)(
-      (const int64_t *)lean_float_array_cptr(args), &r, lean_sarray_cptr(mem));
+  ((void (*)(const int64_t *, int64_t *, uint8_t **))(uintptr_t)entry)(
+      (const int64_t *)lean_float_array_cptr(args), &r, ptrs);
   return (uint64_t)r;
 }

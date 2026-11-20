@@ -4,7 +4,7 @@ import Plato.Loop
 /-!
 `nat_to_u64`: the conv tactic that turns natural-number arithmetic into `UInt64` arithmetic. Each
 natural-number input `N` becomes `let n := N.toUInt64`, each natural-number `let` and loop
-becomes its `UInt64` version, and each read `mem.readF64 a` becomes `mem.loadF64 A` with
+becomes its `UInt64` version, and each read `b.read α a` becomes `b.load α A` with
 `A.toNat = a`. Exact: each sum and product is proven below `2 ^ 64` by `discharge_bounds`, from
 the loop bounds and the function's precondition. See `nat_to_u64` in `docs/TRANSFORMATIONS.md`.
 -/
@@ -69,16 +69,16 @@ partial def u64Nat (vars : U64Map) (e : Expr) : TacticM (Expr × Expr) := do
 
 /-- Whether `e` mentions a read or a variable bound inside the term. -/
 def needsU64 (vars : U64Map) (e : Expr) : Bool :=
-  (e.find? fun t => t.isAppOfArity ``Mem.readF64 2 || vars.any fun (x, _, _, inner) => inner && x == t).isSome
+  (e.find? fun t => t.isAppOfArity ``ByteArray.read 4 || vars.any fun (x, _, _, inner) => inner && x == t).isSome
 
-/-- Converts a term of another type: each read `mem.readF64 a` becomes `mem.loadF64 A`. Returns
-the new term and a proof of `e = e'`. -/
+/-- Converts a term of another type: each read `b.read α a` becomes `b.load α A`. Returns the new
+term and a proof of `e = e'`. -/
 partial def u64Val (vars : U64Map) (e : Expr) : TacticM (Expr × Expr) := do
   unless needsU64 vars e do return (e, ← mkEqRefl e)
-  if e.isAppOfArity ``Mem.readF64 2 then
+  if e.isAppOfArity ``ByteArray.read 4 then
     let (A, pa) ← u64Nat vars e.appArg!
-    let m := e.appFn!.appArg!
-    let e' ← mkAppM ``Mem.loadF64 #[m, A]
+    let #[b, α, inst, _] := e.getAppArgs | unreachable!
+    let e' := mkApp4 (mkConst ``ByteArray.load) b α inst A
     return (e', ← mkExpectedTypeHint (← mkCongrArg e.appFn! pa) (← mkEq e e'))
   match e with
   | .app f a =>

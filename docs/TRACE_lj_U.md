@@ -148,14 +148,14 @@ Repeated subterms of the inner body are bound once.
 fun N _h σ ε pos =>
   Loop.range 0 N 0 fun i acc =>
     Loop.range (i + 1) N acc fun j acc =>
-      let t8 := 3 * j;
-      let t7 := 3 * i;
+      let t8 := 3 * i;
+      let t7 := 3 * j;
       let t6 := N * i + j;
       let t5 := Flt.toReal (σ.get t6);
-      let t4 := Flt.toReal (pos.get t7) - Flt.toReal (pos.get t8);
-      let t3 := Flt.toReal (pos.get (t7 + 2)) - Flt.toReal (pos.get (t8 + 2));
-      let t2 := Flt.toReal (pos.get (t7 + 1)) - Flt.toReal (pos.get (t8 + 1));
-      let t1 := t5 * t5 / (t4 * t4 + t2 * t2 + t3 * t3);
+      let t4 := Flt.toReal (pos.get t8) - Flt.toReal (pos.get t7);
+      let t3 := Flt.toReal (pos.get (t8 + 1)) - Flt.toReal (pos.get (t7 + 1));
+      let t2 := Flt.toReal (pos.get (t8 + 2)) - Flt.toReal (pos.get (t7 + 2));
+      let t1 := t5 * t5 / (t4 * t4 + t3 * t3 + t2 * t2);
       let t0 := t1 * t1 * t1;
       acc + 4 * Flt.toReal (ε.get t6) * (t0 * t0 - t0)
 ```
@@ -167,18 +167,18 @@ The reads of atom `i`'s position move out of the inner loop.
 ```lean
 fun N _h σ ε pos =>
   Loop.range 0 N 0 fun i acc =>
-    let t7 := 3 * i;
-    let c0 := Flt.toReal (pos.get t7);
-    let c1 := Flt.toReal (pos.get (t7 + 2));
-    let c2 := Flt.toReal (pos.get (t7 + 1));
+    let t8 := 3 * i;
+    let c0 := Flt.toReal (pos.get t8);
+    let c1 := Flt.toReal (pos.get (t8 + 1));
+    let c2 := Flt.toReal (pos.get (t8 + 2));
     Loop.range (i + 1) N acc fun j acc =>
-      let t8 := 3 * j;
+      let t7 := 3 * j;
       let t6 := N * i + j;
       let t5 := Flt.toReal (σ.get t6);
-      let t4 := c0 - Flt.toReal (pos.get t8);
-      let t3 := c1 - Flt.toReal (pos.get (t8 + 2));
-      let t2 := c2 - Flt.toReal (pos.get (t8 + 1));
-      let t1 := t5 * t5 / (t4 * t4 + t2 * t2 + t3 * t3);
+      let t4 := c0 - Flt.toReal (pos.get t7);
+      let t3 := c1 - Flt.toReal (pos.get (t7 + 1));
+      let t2 := c2 - Flt.toReal (pos.get (t7 + 2));
+      let t1 := t5 * t5 / (t4 * t4 + t3 * t3 + t2 * t2);
       let t0 := t1 * t1 * t1;
       acc + 4 * Flt.toReal (ε.get t6) * (t0 * t0 - t0)
 ```
@@ -190,17 +190,19 @@ Every real operation on floats is rounded to Float64, in 17 places. This is the 
 ```lean
     Loop.range (i + 1) N acc fun j acc =>
       …
-      let t4 := Flt.rnd 11 52 (c0 - Flt.toReal (pos.get t8));
-      let t3 := Flt.rnd 11 52 (c1 - Flt.toReal (pos.get (t8 + 2)));
-      let t2 := Flt.rnd 11 52 (c2 - Flt.toReal (pos.get (t8 + 1)));
+      let t4 := Flt.rnd 11 52 (c0 - Flt.toReal (pos.get t7));
+      let t3 := Flt.rnd 11 52 (c1 - Flt.toReal (pos.get (t7 + 1)));
+      let t2 := Flt.rnd 11 52 (c2 - Flt.toReal (pos.get (t7 + 2)));
       let t1 :=
         Flt.rnd 11 52
           (Flt.rnd 11 52 (t5 * t5) /
             Flt.rnd 11 52
-              (Flt.rnd 11 52 (Flt.rnd 11 52 (t4 * t4) + Flt.rnd 11 52 (t2 * t2)) + Flt.rnd 11 52 (t3 * t3)));
+              (Flt.rnd 11 52 (Flt.rnd 11 52 (t4 * t4) + Flt.rnd 11 52 (t3 * t3)) + Flt.rnd 11 52 (t2 * t2)));
       let t0 := Flt.rnd 11 52 (Flt.rnd 11 52 (t1 * t1) * t1);
       Flt.rnd 11 52
-        (acc + Flt.rnd 11 52 (Flt.rnd 11 52 (4 * Flt.toReal (ε.get t6)) * Flt.rnd 11 52 (Flt.rnd 11 52 (t0 * t0) - t0)))
+        (acc +
+          Flt.rnd 11 52
+            (Flt.rnd 11 52 (4 * Flt.toReal (ε.get t6)) * Flt.rnd 11 52 (Flt.rnd 11 52 (t0 * t0) - t0)))
 ```
 
 ## s12: `real_to_float`
@@ -210,65 +212,67 @@ A rounded real operation on floats is the float operation by the definition of t
 ```lean
 fun N _h σ ε pos =>
   Loop.range 0 N (F64.ofUInt64 0) fun i acc =>
-    let t7 := 3 * i;
-    let c0 := pos.get t7;
-    let c1 := pos.get (t7 + 2);
-    let c2 := pos.get (t7 + 1);
+    let t8 := 3 * i;
+    let c0 := pos.get t8;
+    let c1 := pos.get (t8 + 1);
+    let c2 := pos.get (t8 + 2);
     Loop.range (i + 1) N acc fun j acc =>
-      let t8 := 3 * j;
+      let t7 := 3 * j;
       let t6 := N * i + j;
       let t5 := σ.get t6;
-      let t4 := c0 - pos.get t8;
-      let t3 := c1 - pos.get (t8 + 2);
-      let t2 := c2 - pos.get (t8 + 1);
-      let t1 := t5 * t5 / (t4 * t4 + t2 * t2 + t3 * t3);
+      let t4 := c0 - pos.get t7;
+      let t3 := c1 - pos.get (t7 + 1);
+      let t2 := c2 - pos.get (t7 + 2);
+      let t1 := t5 * t5 / (t4 * t4 + t3 * t3 + t2 * t2);
       let t0 := t1 * t1 * t1;
       acc + F64.ofUInt64 4616189618054758400 * ε.get t6 * (t0 * t0 - t0)
 ```
 
 ## s13: `fn_to_mem`
 
-The three arrays are packed into one buffer, `σ` at byte 0, `ε` at `8N²` and `pos` at `16N²`, and every read becomes a read of the buffer at a byte offset.
+Each array is its own buffer, and every read `x.get k` becomes a read of `x`'s buffer at byte `8 * k`, equal by definition.
 
 ```lean
 fun N _h σ ε pos =>
-  let mem := Mem.pack [↑σ, ↑ε, ↑pos];
   Loop.range 0 N (F64.ofUInt64 0) fun i acc =>
-    let t7 := 3 * i;
-    let c0 := mem.readF64 (8 * (N * N) + 8 * (N * N) + 8 * t7);
-    …
+    let t8 := 3 * i;
+    let c0 := (↑pos).read F64 (8 * t8);
+    let c1 := (↑pos).read F64 (8 * (t8 + 1));
+    let c2 := (↑pos).read F64 (8 * (t8 + 2));
     Loop.range (i + 1) N acc fun j acc =>
-      let t8 := 3 * j;
+      let t7 := 3 * j;
       let t6 := N * i + j;
-      let t5 := mem.readF64 (8 * t6);
-      let t4 := c0 - mem.readF64 (8 * (N * N) + 8 * (N * N) + 8 * t8);
-      …
-      acc + F64.ofUInt64 4616189618054758400 * mem.readF64 (8 * (N * N) + 8 * t6) * (t0 * t0 - t0)
+      let t5 := (↑σ).read F64 (8 * t6);
+      let t4 := c0 - (↑pos).read F64 (8 * t7);
+      let t3 := c1 - (↑pos).read F64 (8 * (t7 + 1));
+      let t2 := c2 - (↑pos).read F64 (8 * (t7 + 2));
+      let t1 := t5 * t5 / (t4 * t4 + t3 * t3 + t2 * t2);
+      let t0 := t1 * t1 * t1;
+      acc + F64.ofUInt64 4616189618054758400 * (↑ε).read F64 (8 * t6) * (t0 * t0 - t0)
 ```
 
 ## s14: `nat_to_u64`
 
-Loop counters and address arithmetic become `UInt64`, and `readF64` becomes the total `loadF64`. `discharge_bounds` proves no address overflows, from the loop bounds and the size hypothesis.
+Loop counters and address arithmetic become `UInt64`, and each `read` at a natural-number offset becomes a `load` at a `UInt64` offset. `discharge_bounds` proves no address overflows, from the loop bounds and the size hypothesis.
 
 ```lean
 fun N _h σ ε pos =>
-  let mem := Mem.pack [↑σ, ↑ε, ↑pos];
   let n := N.toUInt64;
   Loop.rangeU64 0 n (F64.ofUInt64 0) fun i acc =>
-    let t7 := 3 * i;
-    let c0 := mem.loadF64 (8 * (n * n) + 8 * (n * n) + 8 * t7);
-    let c1 := mem.loadF64 (8 * (n * n) + 8 * (n * n) + 8 * (t7 + 2));
-    let c2 := mem.loadF64 (8 * (n * n) + 8 * (n * n) + 8 * (t7 + 1));
+    let t8 := 3 * i;
+    let c0 := (↑pos).load F64 (8 * t8);
+    let c1 := (↑pos).load F64 (8 * (t8 + 1));
+    let c2 := (↑pos).load F64 (8 * (t8 + 2));
     Loop.rangeU64 (i + 1) n acc fun j acc =>
-      let t8 := 3 * j;
+      let t7 := 3 * j;
       let t6 := n * i + j;
-      let t5 := mem.loadF64 (8 * t6);
-      let t4 := c0 - mem.loadF64 (8 * (n * n) + 8 * (n * n) + 8 * t8);
-      let t3 := c1 - mem.loadF64 (8 * (n * n) + 8 * (n * n) + 8 * (t8 + 2));
-      let t2 := c2 - mem.loadF64 (8 * (n * n) + 8 * (n * n) + 8 * (t8 + 1));
-      let t1 := t5 * t5 / (t4 * t4 + t2 * t2 + t3 * t3);
+      let t5 := (↑σ).load F64 (8 * t6);
+      let t4 := c0 - (↑pos).load F64 (8 * t7);
+      let t3 := c1 - (↑pos).load F64 (8 * (t7 + 1));
+      let t2 := c2 - (↑pos).load F64 (8 * (t7 + 2));
+      let t1 := t5 * t5 / (t4 * t4 + t3 * t3 + t2 * t2);
       let t0 := t1 * t1 * t1;
-      acc + F64.ofUInt64 4616189618054758400 * mem.loadF64 (8 * (n * n) + 8 * t6) * (t0 * t0 - t0)
+      acc + F64.ofUInt64 4616189618054758400 * (↑ε).load F64 (8 * t6) * (t0 * t0 - t0)
 ```
 
 ## s15: lowering to LLVM
@@ -277,117 +281,100 @@ fun N _h σ ε pos =>
 
 ```lean
 fun N _h σ ε pos =>
-  let mem := Mem.pack [↑σ, ↑ε, ↑pos];
   let n := N.toUInt64;
-  resultF64 (run lj_U.s15.llvm mem [Val.i64 n, Val.ptr 0])
+  resultF64 (run lj_U.s15.llvm (Mem.ofList [↑σ, ↑ε, ↑pos]) [Val.i64 n, Val.ptr 0 0, Val.ptr 1 0, Val.ptr 2 0])
 ```
 
 The printed function. Each loop header carries as `phi`s its counter, its accumulator and every value its body or continuation reads; LLVM's optimizer removes the redundant ones.
 
 ```llvm
-define double @lj_U(i64 %a0, ptr %a1) {
+define double @lj_U(i64 %a0, ptr noalias %a1, ptr noalias %a2, ptr noalias %a3) {
 bb0:
   br label %bb1
 
 bb1:
-  %r0 = phi i64 [ 0, %bb0 ], [ %r82, %bb6 ]
-  %r1 = phi double [ 0x0000000000000000, %bb0 ], [ %r23, %bb6 ]
+  %r0 = phi i64 [ 0, %bb0 ], [ %r66, %bb6 ]
+  %r1 = phi double [ 0x0000000000000000, %bb0 ], [ %r17, %bb6 ]
   %r2 = icmp ult i64 %r0, %a0
   br i1 %r2, label %bb2, label %bb3
 
 bb2:
   %r3 = mul i64 3, %r0
-  %r4 = mul i64 %a0, %a0
-  %r5 = mul i64 8, %r4
-  %r6 = add i64 %r5, %r5
-  %r7 = mul i64 8, %r3
-  %r8 = add i64 %r6, %r7
-  %r9 = getelementptr i8, ptr %a1, i64 %r8
-  %r10 = load double, ptr %r9
+  %r4 = mul i64 8, %r3
+  %r5 = getelementptr i8, ptr %a3, i64 %r4
+  %r6 = load double, ptr %r5, align 1
+  %r7 = add i64 %r3, 1
+  %r8 = mul i64 8, %r7
+  %r9 = getelementptr i8, ptr %a3, i64 %r8
+  %r10 = load double, ptr %r9, align 1
   %r11 = add i64 %r3, 2
   %r12 = mul i64 8, %r11
-  %r13 = add i64 %r6, %r12
-  %r14 = getelementptr i8, ptr %a1, i64 %r13
-  %r15 = load double, ptr %r14
-  %r16 = add i64 %r3, 1
-  %r17 = mul i64 8, %r16
-  %r18 = add i64 %r6, %r17
-  %r19 = getelementptr i8, ptr %a1, i64 %r18
-  %r20 = load double, ptr %r19
-  %r21 = add i64 %r0, 1
+  %r13 = getelementptr i8, ptr %a3, i64 %r12
+  %r14 = load double, ptr %r13, align 1
+  %r15 = add i64 %r0, 1
   br label %bb4
 
 bb3:
   ret double %r1
 
 bb4:
-  %r22 = phi i64 [ %r21, %bb2 ], [ %r81, %bb5 ]
-  %r23 = phi double [ %r1, %bb2 ], [ %r80, %bb5 ]
-  %r24 = phi i64 [ %r0, %bb2 ], [ %r24, %bb5 ]
-  %r25 = phi i64 [ %r3, %bb2 ], [ %r25, %bb5 ]
-  %r26 = phi i64 [ %r4, %bb2 ], [ %r26, %bb5 ]
-  %r27 = phi i64 [ %r5, %bb2 ], [ %r27, %bb5 ]
-  %r28 = phi i64 [ %r6, %bb2 ], [ %r28, %bb5 ]
-  %r29 = phi i64 [ %r7, %bb2 ], [ %r29, %bb5 ]
-  %r30 = phi i64 [ %r8, %bb2 ], [ %r30, %bb5 ]
-  %r31 = phi double [ %r10, %bb2 ], [ %r31, %bb5 ]
-  %r32 = phi i64 [ %r11, %bb2 ], [ %r32, %bb5 ]
-  %r33 = phi i64 [ %r12, %bb2 ], [ %r33, %bb5 ]
-  %r34 = phi i64 [ %r13, %bb2 ], [ %r34, %bb5 ]
-  %r35 = phi double [ %r15, %bb2 ], [ %r35, %bb5 ]
-  %r36 = phi i64 [ %r16, %bb2 ], [ %r36, %bb5 ]
-  %r37 = phi i64 [ %r17, %bb2 ], [ %r37, %bb5 ]
-  %r38 = phi i64 [ %r18, %bb2 ], [ %r38, %bb5 ]
-  %r39 = phi double [ %r20, %bb2 ], [ %r39, %bb5 ]
-  %r40 = icmp ult i64 %r22, %a0
-  br i1 %r40, label %bb5, label %bb6
+  %r16 = phi i64 [ %r15, %bb2 ], [ %r65, %bb5 ]
+  %r17 = phi double [ %r1, %bb2 ], [ %r64, %bb5 ]
+  %r18 = phi i64 [ %r0, %bb2 ], [ %r18, %bb5 ]
+  %r19 = phi i64 [ %r3, %bb2 ], [ %r19, %bb5 ]
+  %r20 = phi i64 [ %r4, %bb2 ], [ %r20, %bb5 ]
+  %r21 = phi double [ %r6, %bb2 ], [ %r21, %bb5 ]
+  %r22 = phi i64 [ %r7, %bb2 ], [ %r22, %bb5 ]
+  %r23 = phi i64 [ %r8, %bb2 ], [ %r23, %bb5 ]
+  %r24 = phi double [ %r10, %bb2 ], [ %r24, %bb5 ]
+  %r25 = phi i64 [ %r11, %bb2 ], [ %r25, %bb5 ]
+  %r26 = phi i64 [ %r12, %bb2 ], [ %r26, %bb5 ]
+  %r27 = phi double [ %r14, %bb2 ], [ %r27, %bb5 ]
+  %r28 = icmp ult i64 %r16, %a0
+  br i1 %r28, label %bb5, label %bb6
 
 bb5:
-  %r41 = mul i64 3, %r22
-  %r42 = mul i64 %a0, %r24
-  %r43 = add i64 %r42, %r22
-  %r44 = mul i64 8, %r43
-  %r45 = getelementptr i8, ptr %a1, i64 %r44
-  %r46 = load double, ptr %r45
-  %r47 = mul i64 8, %r41
-  %r48 = add i64 %r28, %r47
-  %r49 = getelementptr i8, ptr %a1, i64 %r48
-  %r50 = load double, ptr %r49
-  %r51 = fsub double %r31, %r50
-  %r52 = add i64 %r41, 2
-  %r53 = mul i64 8, %r52
-  %r54 = add i64 %r28, %r53
-  %r55 = getelementptr i8, ptr %a1, i64 %r54
-  %r56 = load double, ptr %r55
-  %r57 = fsub double %r35, %r56
-  %r58 = add i64 %r41, 1
-  %r59 = mul i64 8, %r58
-  %r60 = add i64 %r28, %r59
-  %r61 = getelementptr i8, ptr %a1, i64 %r60
-  %r62 = load double, ptr %r61
-  %r63 = fsub double %r39, %r62
-  %r64 = fmul double %r46, %r46
-  %r65 = fmul double %r51, %r51
-  %r66 = fmul double %r63, %r63
-  %r67 = fadd double %r65, %r66
-  %r68 = fmul double %r57, %r57
-  %r69 = fadd double %r67, %r68
-  %r70 = fdiv double %r64, %r69
-  %r71 = fmul double %r70, %r70
-  %r72 = fmul double %r71, %r70
-  %r73 = add i64 %r27, %r44
-  %r74 = getelementptr i8, ptr %a1, i64 %r73
-  %r75 = load double, ptr %r74
-  %r76 = fmul double 0x4010000000000000, %r75
-  %r77 = fmul double %r72, %r72
-  %r78 = fsub double %r77, %r72
-  %r79 = fmul double %r76, %r78
-  %r80 = fadd double %r23, %r79
-  %r81 = add i64 %r22, 1
+  %r29 = mul i64 3, %r16
+  %r30 = mul i64 %a0, %r18
+  %r31 = add i64 %r30, %r16
+  %r32 = mul i64 8, %r31
+  %r33 = getelementptr i8, ptr %a1, i64 %r32
+  %r34 = load double, ptr %r33, align 1
+  %r35 = mul i64 8, %r29
+  %r36 = getelementptr i8, ptr %a3, i64 %r35
+  %r37 = load double, ptr %r36, align 1
+  %r38 = fsub double %r21, %r37
+  %r39 = add i64 %r29, 1
+  %r40 = mul i64 8, %r39
+  %r41 = getelementptr i8, ptr %a3, i64 %r40
+  %r42 = load double, ptr %r41, align 1
+  %r43 = fsub double %r24, %r42
+  %r44 = add i64 %r29, 2
+  %r45 = mul i64 8, %r44
+  %r46 = getelementptr i8, ptr %a3, i64 %r45
+  %r47 = load double, ptr %r46, align 1
+  %r48 = fsub double %r27, %r47
+  %r49 = fmul double %r34, %r34
+  %r50 = fmul double %r38, %r38
+  %r51 = fmul double %r43, %r43
+  %r52 = fadd double %r50, %r51
+  %r53 = fmul double %r48, %r48
+  %r54 = fadd double %r52, %r53
+  %r55 = fdiv double %r49, %r54
+  %r56 = fmul double %r55, %r55
+  %r57 = fmul double %r56, %r55
+  %r58 = getelementptr i8, ptr %a2, i64 %r32
+  %r59 = load double, ptr %r58, align 1
+  %r60 = fmul double 0x4010000000000000, %r59
+  %r61 = fmul double %r57, %r57
+  %r62 = fsub double %r61, %r57
+  %r63 = fmul double %r60, %r62
+  %r64 = fadd double %r17, %r63
+  %r65 = add i64 %r16, 1
   br label %bb4
 
 bb6:
-  %r82 = add i64 %r24, 1
+  %r66 = add i64 %r18, 1
   br label %bb1
 }
 ```

@@ -1,10 +1,10 @@
 import Plato.LLVM.Syntax
-import Plato.Mem
+import Plato.Buffer
 
 /-!
 The semantics of the LLVM data type: an interpreter that runs one whole block per step, on a
-budget of blocks, and gets stuck (`none`) on anything undefined, such as a load outside the
-buffer. Float instructions compute the float model's operations, so a straight-line function's
+budget of blocks, and gets stuck (`none`) on anything undefined, such as a load outside a
+buffer. Memory is one byte array per allocated block, and a pointer is a block and a byte offset. Float instructions compute the float model's operations, so a straight-line function's
 meaning reduces by `rfl` to a Base term. `run` is the value returned for some budget.
 -/
 
@@ -13,13 +13,19 @@ namespace Plato.LLVM
 -- The float model is not executable (rounding is an argmin), so neither is the interpreter.
 noncomputable section
 
-/-- A runtime value. A pointer is an offset into the one buffer. -/
+/-- A runtime value. A pointer is a memory block and a byte offset into it. -/
 inductive Val
   | i1 (b : Bool)
   | i64 (v : UInt64)
-  | ptr (a : UInt64)
+  | ptr (blk : Nat) (off : UInt64)
   | f32 (x : F32)
   | f64 (x : F64)
+
+/-- The memory: the bytes of each allocated block. -/
+abbrev Mem := Nat → Option ByteArray
+
+/-- The memory whose blocks are the buffers `l`, in order. -/
+def Mem.ofList (l : List ByteArray) : Mem := fun k => l[k]?
 
 /-- The registers. -/
 abbrev Regs := Nat → Option Val
@@ -53,9 +59,11 @@ def IOp.apply : IOp → UInt64 → UInt64 → UInt64
   | .add, x, y => x + y
   | .mul, x, y => x * y
 
-/-- The Float64 at byte offset `a` of the buffer, or `none` unless all eight bytes are inside. -/
-def load (mem : Mem) (a : UInt64) : Option Val :=
-  if a.toNat + 8 ≤ mem.size then some (.f64 (mem.loadF64 a)) else none
+/-- The Float64 at byte offset `a` of block `blk`, or `none` unless all eight bytes are inside. -/
+def load (mem : Mem) (blk : Nat) (a : UInt64) : Option Val :=
+  match mem blk with
+  | some b => if a.toNat + 8 ≤ b.size then some (.f64 (b.load F64 a)) else none
+  | none => none
 
 /-- The result of an instruction, or `none` on a type mismatch or an out-of-bounds load. -/
 def Inst.eval (mem : Mem) (args : List Val) (regs : Regs) : Inst → Option Val
@@ -87,11 +95,11 @@ def Inst.eval (mem : Mem) (args : List Val) (regs : Regs) : Inst → Option Val
     | _, _ => none
   | .gep p i =>
     match p.eval args regs, i.eval args regs with
-    | some (.ptr x), some (.i64 y) => some (.ptr (x + y))
+    | some (.ptr b x), some (.i64 y) => some (.ptr b (x + y))
     | _, _ => none
   | .loadF64 p =>
     match p.eval args regs with
-    | some (.ptr x) => load mem x
+    | some (.ptr b x) => load mem b x
     | _ => none
 
 /-- The operand a `phi` takes when coming from block `prev`. -/
@@ -155,7 +163,7 @@ def runFor (f : Func) (mem : Mem) (args : List Val) : Nat → State → Option V
 /-- The state at the start of a call: the first block, with no registers set. -/
 def initState : State := ⟨0, 0, fun _ => none⟩
 
-/-- Calls `f` on the buffer `mem` and `args` with a budget of `fuel` blocks. -/
+/-- Calls `f` on the memory `mem` and `args` with a budget of `fuel` blocks. -/
 def call (f : Func) (mem : Mem) (args : List Val) (fuel : Nat) : Option Val :=
   runFor f mem args fuel initState
 

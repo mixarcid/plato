@@ -10,7 +10,6 @@ plato_stage dotUs1 := dotUs0 by fn_to_mem
 plato_stage dotUs2 := dotUs1 by nat_to_u64
 
 example : dotUs2 = fun N _ x y =>
-    let mem := Mem.pack [x.1, y.1]
     let n := N.toUInt64
     Loop.rangeU64 0 n (F64.ofUInt64 0) fun i acc =>
-      acc + mem.loadF64 (8 * i) * mem.loadF64 (8 * n + 8 * i) := rfl
+      acc + x.1.load F64 (8 * i) * y.1.load F64 (8 * i) := rfl

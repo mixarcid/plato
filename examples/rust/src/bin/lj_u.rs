@@ -1,7 +1,7 @@
 //! Benchmark driver: `lj_u <input> <reps> [rust | plato <lib>]`. The input holds `n`, then σ
 //! (n×n), ε (n×n), positions (3n), all as f64. Runs the Rust baseline, or Plato's native code for
-//! the same function from its JIT-compiled shared library `<lib>`, which takes `n` and a pointer
-//! to the data after it (Plato's buffer layout). Prints the result's bits in hex, then the time
+//! the same function from its JIT-compiled shared library `<lib>`, which takes `n` and one
+//! pointer per array. Prints the result's bits in hex, then the time
 //! per call in ns on stderr.
 
 use std::ffi::{c_char, c_int, c_void, CString};
@@ -11,7 +11,7 @@ extern "C" {
     fn dlsym(handle: *mut c_void, sym: *const c_char) -> *mut c_void;
 }
 
-type LjUFn = unsafe extern "C" fn(u64, *const f64) -> f64;
+type LjUFn = unsafe extern "C" fn(u64, *const f64, *const f64, *const f64) -> f64;
 
 /// Loads `lj_U` from Plato's shared library.
 fn load_plato(lib: &str) -> LjUFn {
@@ -43,7 +43,9 @@ fn main() {
     for _ in 0..reps {
         u = match plato {
             None => plato_baselines::lj_u(n, std::hint::black_box(sigma), eps, pos),
-            Some(f) => unsafe { f(n as u64, std::hint::black_box(data[1..].as_ptr())) },
+            Some(f) => unsafe {
+                f(n as u64, std::hint::black_box(sigma.as_ptr()), eps.as_ptr(), pos.as_ptr())
+            },
         };
     }
     let ns = t.elapsed().as_nanos() as f64 / reps as f64;

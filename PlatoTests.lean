@@ -1,4 +1,5 @@
 import PlatoTests.Float
+import PlatoTests.Buffer
 import PlatoTests.Certificate
 import PlatoTests.Algebra
 import PlatoTests.Session

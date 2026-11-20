@@ -13,13 +13,13 @@ namespace Plato.Runtime
 /-- Loads a shared library and records its symbol under the key; returns it, or 0. -/
 @[extern "plato_rt_load"] opaque load (key : UInt64) (path sym : @& String) : BaseIO UInt64
 
-/-- Calls an entry point `void entry(const i64 *args, i64 *ret, ptr mem)` on the bits in `args`
-and the bytes of `mem`, and returns the result's bits. The compiled code only reads `mem`.
-Aborts if the entry point is 0, which means loading failed. -/
-@[extern "plato_rt_call"] opaque call (entry : UInt64) (args : @& FloatArray) (mem : @& ByteArray) : UInt64
+/-- Calls an entry point `void entry(const i64 *args, i64 *ret, uint8_t **bufs)` on the bits in
+`args` and the bytes of each buffer in `bufs`, and returns the result's bits. The compiled code
+only reads the buffers. Aborts if the entry point is 0, which means loading failed. -/
+@[extern "plato_rt_call"] opaque call (entry : UInt64) (args : @& FloatArray) (bufs : @& Array ByteArray) : UInt64
 
 /-- Version of the runtime and its calling convention; part of the cache key. -/
-def version : String := "plato-runtime-2"
+def version : String := "plato-runtime-3"
 
 /-- Clang flags: no fast-math, no floating-point contraction, so the code computes the float
 model's operations. SLP vectorization is off because on scalar code it adds shuffles that the

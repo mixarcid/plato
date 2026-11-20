@@ -19,9 +19,9 @@ def main (args : List String) : IO Unit := do
   let bytes ← IO.FS.readBinFile path
   let n := (Float.ofBits (bytes.extract 0 8).toUInt64LE!).toUInt64.toNat
   let part (off len : Nat) := bytes.extract (8 + 8 * off) (8 + 8 * (off + len))
-  let some σ := F64Array.ofBytes? (n * n) (part 0 (n * n)) | throw (IO.userError "bad σ")
-  let some ε := F64Array.ofBytes? (n * n) (part (n * n) (n * n)) | throw (IO.userError "bad ε")
-  let some pos := F64Array.ofBytes? (3 * n) (part (2 * n * n) (3 * n)) | throw (IO.userError "bad positions")
+  let some σ := PackedArray.ofBytes? (n * n) (part 0 (n * n)) | throw (IO.userError "bad σ")
+  let some ε := PackedArray.ofBytes? (n * n) (part (n * n) (n * n)) | throw (IO.userError "bad ε")
+  let some pos := PackedArray.ofBytes? (3 * n) (part (2 * n * n) (3 * n)) | throw (IO.userError "bad positions")
   if h : 16 * (n * n) + 24 * n < 2 ^ 64 then
     IO.println (hex16 (F64.toUInt64 (lj_U_compiled n h σ ε pos)))
   else throw (IO.userError "n too large")

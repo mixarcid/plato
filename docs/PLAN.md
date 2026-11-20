@@ -66,19 +66,19 @@ Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.
 - [x] `real_to_float` works through loops: the rounding rule applied under a loop binder
 
 **Memory**
-- [x] `Mem`: a byte array with total little-endian reads of `F64` and `UInt64`, and the lemmas placing a read in a concatenation (writes come with rung 3)
-- [x] `fn_to_mem` for vectors of 3D points and for matrices; each array's offset is the size of the arrays packed before it
+- [x] Buffers: byte arrays with total little-endian reads of `F64` and `UInt64` through `Storable`
+- [x] `fn_to_mem` for vectors of 3D points and for matrices, each array read from its own buffer
 - [x] `nat_to_u64` for loop counters and address arithmetic
 - [x] `discharge_bounds`
 
 **Base and LLVM**
-- [x] Base extended with `Loop.rangeU64` and `loadF64`
+- [x] Base extended with `Loop.rangeU64` and `ByteArray.load`
 - [x] LLVM data type and semantics extended with blocks, `br`, `phi`, `icmp`, integer `add` and `mul`, `getelementptr`, `load`, the memory, and the step budget
 - [x] `lower_loop`, `lower_load` (stores come with rung 3)
 
 **Lean boundary**
-- [x] `F64Array` backed by a `ByteArray`; `Mem.pack` as the `encode` function, with the proof that the packed buffer holds the data
-- [x] One byte array and scalars cross into native code
+- [x] `F64Array` backed by a `ByteArray`
+- [x] Buffers and scalars cross into native code
 
 **Finish**
 - [x] Rust baseline `lj_u`; results agree bit for bit
@@ -90,12 +90,13 @@ Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.
 Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient of `lj_U`, compiled to a loop over pairs `i < j` that adds each pair's force to atom `i` (in registers) and subtracts it from atom `j` (in the output buffer). Within 10% of the Rust baseline and agreeing with it bit for bit.
 
 **Memory model: one buffer per array** ([SPEC](SPEC.md#memory-model-and-data-layout))
-- [ ] `Storable` with `F64` and `UInt64` instances; byte loads and stores on `ByteArray`; `load_store_same`, `load_store_disjoint`, `size_store`, `store_oob`
-- [ ] `PackedArray α n`, `F64Array n := PackedArray F64 n`, `PackedArray.zero n`
-- [ ] `fn_to_mem` reads each input from its own buffer; `Mem.pack` removed
+- [x] `Storable` with `F64` and `UInt64` instances; byte reads and writes on `ByteArray`; `read_write_same`, `read_write_disjoint`, `size_store`, `write_of_not_fit`
+- [x] `PackedArray α n`, `F64Array n := PackedArray F64 n`, `PackedArray.zero n`
+- [x] `fn_to_mem` reads each input from its own buffer; `Mem.pack` removed
 - [ ] LLVM: memory `Nat → Option ByteArray` in the state, pointers `(block, offset)`, typed `load` and `store`, `ret void`, `run` returning the final memory; `align 1` and `noalias` in the printer
 - [ ] `exec_loop` with memory over an abstract base and a state invariant; loops bound by `let` with code after them; tuple states
-- [ ] Runtime and entry point: a list of buffers, written buffers owned and copied unless exclusive
+- [x] Runtime and entry point: a list of buffers
+- [ ] Written buffers owned and copied unless exclusive
 - [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
 
 **Differentiation over the reals**

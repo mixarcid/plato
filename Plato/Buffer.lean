@@ -1,0 +1,210 @@
+import Plato.Float
+
+/-!
+Buffers: Base's memory. A buffer is a `ByteArray`, one per array, and a type stored in buffers is
+an instance of `Storable`, which encodes it as a fixed number of bytes. Reads are total (0 past
+the end), and a write that does not fit leaves the buffer unchanged; the lowering theorem proves
+the accesses of a compiled function in bounds. Also `PackedArray α n`, an array of `n` values of
+`α` in a buffer, and `F64Array n`. See "Memory model and data layout" in `docs/SPEC.md`.
+-/
+
+namespace Plato
+
+/-- A type stored as a fixed number of bytes. -/
+class Storable (α : Type) where
+  /-- The number of bytes. -/
+  size : ℕ
+  /-- The bytes of a value. -/
+  encode : α → Vector UInt8 size
+  /-- The value of some bytes. -/
+  decode : Vector UInt8 size → α
+  /-- Decoding the bytes of a value gives the value back. -/
+  decode_encode : ∀ x, decode (encode x) = x
+
+end Plato
+
+namespace ByteArray
+
+open Plato
+
+/-- The byte at `a`, or 0 past the end. -/
+def byteAt (b : ByteArray) (a : ℕ) : UInt8 := if h : a < b.size then b[a] else 0
+
+/-- The `n` bytes from `a`, 0 past the end. -/
+def readBytes (b : ByteArray) (a n : ℕ) : Vector UInt8 n := Vector.ofFn fun i => b.byteAt (a + i)
+
+/-- `b` with the bytes from `a` replaced by `v`, or `b` if they do not fit. This is the meaning of
+a write; compiled code writes in place. -/
+def writeBytes (b : ByteArray) (a : ℕ) {n : ℕ} (v : Vector UInt8 n) : ByteArray :=
+  if a + n ≤ b.size then
+    ⟨Array.ofFn fun j : Fin b.size => if h : a ≤ j.1 ∧ j.1 < a + n then v[j.1 - a] else b[j.1]⟩
+  else b
+
+/-- The value of type `α` at byte `a`. -/
+def read (b : ByteArray) (α : Type) [Storable α] (a : ℕ) : α :=
+  Storable.decode (b.readBytes a (Storable.size α))
+
+/-- `b` with `x` written at byte `a`, or `b` if it does not fit. -/
+def write {α : Type} [Storable α] (b : ByteArray) (a : ℕ) (x : α) : ByteArray :=
+  b.writeBytes a (Storable.encode x)
+
+/-- The Base read: the value of type `α` at a `UInt64` byte offset. -/
+def load (b : ByteArray) (α : Type) [Storable α] (a : UInt64) : α := b.read α a.toNat
+
+/-- The Base write: `x` written at a `UInt64` byte offset. -/
+def store {α : Type} [Storable α] (b : ByteArray) (a : UInt64) (x : α) : ByteArray :=
+  b.write a.toNat x
+
+/-- `n` zero bytes. -/
+def zeros (n : ℕ) : ByteArray := ⟨Array.replicate n 0⟩
+
+@[simp] theorem size_zeros (n : ℕ) : (zeros n).size = n := Array.size_replicate
+
+@[simp] theorem size_writeBytes (b : ByteArray) (a : ℕ) {n : ℕ} (v : Vector UInt8 n) :
+    (b.writeBytes a v).size = b.size := by
+  unfold writeBytes; split
+  · simp only [ByteArray.size, Array.size_ofFn]
+  · rfl
+
+/-- A write does not change the size. -/
+@[simp] theorem size_write {α : Type} [Storable α] (b : ByteArray) (a : ℕ) (x : α) :
+    (b.write a x).size = b.size := size_writeBytes ..
+
+/-- A store does not change the size. -/
+@[simp] theorem size_store {α : Type} [Storable α] (b : ByteArray) (a : UInt64) (x : α) :
+    (b.store a x).size = b.size := size_writeBytes ..
+
+/-- A byte after a write. -/
+theorem byteAt_writeBytes (b : ByteArray) (a : ℕ) {n : ℕ} (v : Vector UInt8 n) (j : ℕ) :
+    (b.writeBytes a v).byteAt j =
+      if h : a + n ≤ b.size ∧ a ≤ j ∧ j < a + n then v[j - a] else b.byteAt j := by
+  unfold writeBytes byteAt
+  by_cases hfit : a + n ≤ b.size
+  · by_cases hj : a ≤ j ∧ j < a + n
+    · have hjs : j < b.size := by omega
+      simp only [hfit, ↓reduceIte, hj, and_self, ↓reduceDIte]
+      simp only [ByteArray.size, Array.size_ofFn] at *
+      simp only [show j < b.data.size from hjs, ↓reduceDIte, ByteArray.getElem_eq_getElem_data,
+        Array.getElem_ofFn, hj, and_self, ↓reduceDIte]
+    · simp only [hfit, ↓reduceIte, hj, and_false, ↓reduceDIte]
+      by_cases hjs : j < b.size
+      · simp only [ByteArray.size, Array.size_ofFn] at *
+        simp only [show j < b.data.size from hjs, ↓reduceDIte, ByteArray.getElem_eq_getElem_data,
+          Array.getElem_ofFn, hj, ↓reduceDIte]
+      · simp only [ByteArray.size, Array.size_ofFn] at *
+        simp only [show ¬ j < b.data.size from hjs, ↓reduceDIte]
+  · simp only [hfit, ↓reduceIte, false_and, ↓reduceDIte]
+
+/-- Reading back the bytes just written. -/
+theorem readBytes_writeBytes_same (b : ByteArray) (a : ℕ) {n : ℕ} (v : Vector UInt8 n)
+    (h : a + n ≤ b.size) : (b.writeBytes a v).readBytes a n = v := by
+  ext i hi
+  simp only [readBytes, Vector.getElem_ofFn, byteAt_writeBytes]
+  rw [dite_eq_left_of_eq_true (eq_true ⟨h, by omega, by omega⟩)]
+  simp
+
+/-- Reading bytes away from a write. -/
+theorem readBytes_writeBytes_disjoint (b : ByteArray) (a a' : ℕ) {n n' : ℕ} (v : Vector UInt8 n)
+    (h : a + n ≤ a' ∨ a' + n' ≤ a) : (b.writeBytes a v).readBytes a' n' = b.readBytes a' n' := by
+  ext i hi
+  simp only [readBytes, Vector.getElem_ofFn, byteAt_writeBytes]
+  rw [dite_eq_right_of_eq_false (eq_false (by omega))]
+
+/-- A write that does not fit leaves the buffer unchanged. -/
+theorem writeBytes_of_not_fit (b : ByteArray) (a : ℕ) {n : ℕ} (v : Vector UInt8 n)
+    (h : ¬ a + n ≤ b.size) : b.writeBytes a v = b := by
+  simp [writeBytes, h]
+
+/-- Reading back the value just written. -/
+theorem read_write_same {α : Type} [Storable α] (b : ByteArray) (a : ℕ) (x : α)
+    (h : a + Storable.size α ≤ b.size) : (b.write a x).read α a = x := by
+  simp only [read, write, readBytes_writeBytes_same _ _ _ h, Storable.decode_encode]
+
+/-- Reading away from a write. -/
+theorem read_write_disjoint {α β : Type} [Storable α] [Storable β] (b : ByteArray) (a a' : ℕ)
+    (x : α) (h : a + Storable.size α ≤ a' ∨ a' + Storable.size β ≤ a) : (b.write a x).read β a' = b.read β a' := by
+  simp only [read, write, readBytes_writeBytes_disjoint _ _ _ _ h]
+
+/-- A write that does not fit leaves the buffer unchanged. -/
+theorem write_of_not_fit {α : Type} [Storable α] (b : ByteArray) (a : ℕ) (x : α)
+    (h : ¬ a + Storable.size α ≤ b.size) : b.write a x = b :=
+  writeBytes_of_not_fit _ _ _ h
+
+end ByteArray
+
+namespace Plato
+
+/-- The eight bytes of a `UInt64`, least significant first. -/
+def u64Bytes (u : UInt64) : Vector UInt8 8 :=
+  #v[UInt8.ofNat u.toNat, UInt8.ofNat (u.toNat / 256), UInt8.ofNat (u.toNat / 65536),
+    UInt8.ofNat (u.toNat / 16777216), UInt8.ofNat (u.toNat / 4294967296),
+    UInt8.ofNat (u.toNat / 1099511627776), UInt8.ofNat (u.toNat / 281474976710656),
+    UInt8.ofNat (u.toNat / 72057594037927936)]
+
+/-- The `UInt64` of eight bytes, least significant first. -/
+def u64OfBytes (v : Vector UInt8 8) : UInt64 :=
+  UInt64.ofNat (v[0].toNat + 256 * v[1].toNat + 65536 * v[2].toNat + 16777216 * v[3].toNat +
+    4294967296 * v[4].toNat + 1099511627776 * v[5].toNat + 281474976710656 * v[6].toNat +
+    72057594037927936 * v[7].toNat)
+
+theorem u64OfBytes_u64Bytes (u : UInt64) : u64OfBytes (u64Bytes u) = u := by
+  apply UInt64.toNat_inj.mp
+  have := u.toNat_lt
+  simp only [u64OfBytes, u64Bytes, UInt64.toNat_ofNat', UInt8.toNat_ofNat', Vector.getElem_mk,
+    List.getElem_toArray, List.getElem_cons_zero, List.getElem_cons_succ]
+  omega
+
+/-- `UInt64`, stored little-endian. -/
+instance : Storable UInt64 where
+  size := 8
+  encode := u64Bytes
+  decode := u64OfBytes
+  decode_encode := u64OfBytes_u64Bytes
+
+/-- `F64`, stored as the little-endian bytes of its bits. -/
+instance : Storable F64 where
+  size := 8
+  encode x := u64Bytes x.toUInt64
+  decode v := F64.ofUInt64 (u64OfBytes v)
+  decode_encode x := by simp only [u64OfBytes_u64Bytes]; rfl
+
+@[simp] theorem size_u64 : Storable.size UInt64 = 8 := rfl
+
+@[simp] theorem size_f64 : Storable.size F64 = 8 := rfl
+
+/-- An array of `n` values of `α`, stored in a buffer of `n * size α` bytes; element `k` is at
+byte `Storable.size α * k`. -/
+def PackedArray (α : Type) [Storable α] (n : ℕ) := { b : ByteArray // b.size = Storable.size α * n }
+
+/-- An array of `n` Float64 values. -/
+abbrev F64Array (n : ℕ) := PackedArray F64 n
+
+namespace PackedArray
+
+variable {α : Type} [Storable α] {n : ℕ}
+
+/-- Element `k`, or the value of zero bytes past the end. -/
+def get (x : PackedArray α n) (k : ℕ) : α := x.1.read α (Storable.size α * k)
+
+/-- The buffer's size. -/
+@[simp] theorem size_val (x : PackedArray α n) : x.1.size = Storable.size α * n := x.2
+
+/-- The array of zero bytes. -/
+def zero (α : Type) [Storable α] (n : ℕ) : PackedArray α n := ⟨ByteArray.zeros (Storable.size α * n), by simp⟩
+
+/-- The bytes `b` as an array of `n` values, if there are exactly `n * size α` of them. -/
+def ofBytes? (n : ℕ) (b : ByteArray) : Option (PackedArray α n) :=
+  if h : b.size = Storable.size α * n then some ⟨b, h⟩ else none
+
+/-- The bytes `b` as an array of `n` values; the zero array if `b` has the wrong size. Total, so
+a compiled function's result needs no proof inside its term. -/
+def ofBuf (n : ℕ) (b : ByteArray) : PackedArray α n :=
+  if h : b.size = Storable.size α * n then ⟨b, h⟩ else zero α n
+
+/-- A buffer of the right size is read back unchanged. -/
+theorem ofBuf_val (x : PackedArray α n) : ofBuf n x.1 = x := by
+  unfold ofBuf; exact dite_eq_left_of_eq_true (eq_true x.2) |>.trans rfl
+
+end PackedArray
+
+end Plato

@@ -41,7 +41,7 @@ plato_stage lj_U.s13 := lj_U.s12 by fn_to_mem
 plato_stage lj_U.s14 := lj_U.s13 by nat_to_u64
 
 /-- `lower_to_llvm`: two nested loops of LLVM blocks; the stage calls them through the LLVM
-semantics on the packed buffer. -/
+semantics on the arrays' buffers. -/
 plato_lower lj_U.s15 := lj_U.s14 as "lj_U"
 
 /-- `lj_U`, compiled: equal to `lj_U.s15`, and runs JIT-compiled native code. -/
@@ -54,9 +54,9 @@ def lj_U.bytesOf (xs : List Float) : ByteArray :=
 
 /-- Two atoms with `σ = ε = 1`: the energy of their one pair, as for `lj_pair_U`. -/
 def lj_U.test : Option F64 := do
-  let σ ← F64Array.ofBytes? (2 * 2) (lj_U.bytesOf [1, 1, 1, 1])
-  let ε ← F64Array.ofBytes? (2 * 2) (lj_U.bytesOf [1, 1, 1, 1])
-  let pos ← F64Array.ofBytes? (3 * 2) (lj_U.bytesOf [0, 0, 0, 1.1, 0.2, -0.3])
+  let σ ← PackedArray.ofBytes? (2 * 2) (lj_U.bytesOf [1, 1, 1, 1])
+  let ε ← PackedArray.ofBytes? (2 * 2) (lj_U.bytesOf [1, 1, 1, 1])
+  let pos ← PackedArray.ofBytes? (3 * 2) (lj_U.bytesOf [0, 0, 0, 1.1, 0.2, -0.3])
   return lj_U_compiled 2 (by norm_num) σ ε pos
 
 /-- info: some (-0.971513) -/
