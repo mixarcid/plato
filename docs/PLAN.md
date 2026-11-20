@@ -100,10 +100,10 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
 
 **Differentiation over the reals**
-- [ ] Lemmas `flatten_pos` injective, `unflatten_pos (flatten_pos p) = p`
+- [x] Unflattening as an explicit read, `invFun_flatten`
 - [ ] Distinct particles as a `plato_restrict` precondition over the reals
-- [ ] Gradient of a sum, of a pair term (nonzero at atoms `i` and `j` only, opposite signs), chain rule through `‖p_i - p_j‖²`
-- [ ] The force as a sum over pairs `i < j` of two-entry updates
+- [x] `neg_grad_pair_sum`: minus the gradient of a pair sum as a sum over pairs `i < j` of two-entry updates
+- [ ] `pair_force`: matches `lj_U`'s pair sum against `neg_grad_pair_sum`, with `φ'` from `grad_symbolic`
 
 **To memory and loops**
 - [ ] An output defined as a sum of updates becomes a loop of loads, adds and stores into an output buffer

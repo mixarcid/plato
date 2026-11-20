@@ -55,10 +55,8 @@ All of these act on real-number expressions and must run before the float conver
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `flatten_roundtrip` | removes `unflatten_pos (flatten_pos x)` pairs, so the energy and its gradient are stated over per-particle positions | exact | lemma | 3 |
 | `grad_symbolic` | turns `∇ U` for a closed-form `U` into an explicit expression, using Mathlib's derivative lemmas | exact, given differentiability at the point | driver | 3 |
-| `grad_of_pair_sum` | the gradient of a sum over pairs with respect to particle `k` becomes a sum over the pairs that contain `k` | exact | lemma | 3 |
-| `pair_symmetry` | computes each pair's force once and adds it to one particle and subtracts it from the other (Newton's third law), halving the work | exact | lemma | 3 |
+| [`neg_grad_pair_sum`](../Plato/Gradient.lean) | minus the gradient of `∑ i, ∑ j with i < j, φ i j (‖p i - p j‖²)` over flattened points becomes `∑ i, ∑ j with i < j` of `Pi.single i f - Pi.single j f` with `f = -2 φ' (p i - p j)`: each pair's force computed once, added to `i` and subtracted from `j`. Unflattening is resolved inside the lemma (`invFun_flatten`) | proven, exact, given `φ i j` differentiable at each pair's squared distance | lemma | 3 |
 
 The differentiability condition is an [open question](SPEC.md#open-questions): Lennard-Jones is not differentiable where two particles coincide.
 

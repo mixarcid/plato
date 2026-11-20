@@ -3,6 +3,7 @@ import Plato.Certificate
 import Plato.Algebra
 import Plato.Loop
 import Plato.Buffer
+import Plato.Gradient
 import Plato.Bounds
 import Plato.ToMem
 import Plato.ToU64
