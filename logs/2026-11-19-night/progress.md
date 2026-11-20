@@ -23,3 +23,4 @@ Rung 3, `lj_F`: design discussion with the user, started 20:00.
 - 22a8234: lowering of tuple loop states (a `phi` per scalar component, the buffer component in memory), loops bound by `let` with code after them (continues in the exit block; the header carries what the rest reads), `sizeProof` through projections. `promote_slots` added to lj_F as s17. **lj_F at parity with Rust**: 4.76–4.86 ms vs 4.81–4.96 ms (n=2000), bit for bit. Lowering now takes about 5 s (was 0.04 s); not investigated yet.
 - 4175774: bound proofs in the translator drop the hypotheses about the LLVM execution: lj_F lowering 5 s → 0.3 s.
 - 319f254: `docs/TRACE_lj_F.md` written from the real stages s0–s20 and the printed LLVM.
+- ef4ea1b: `#plato_report` lists the preconditions (the stage's proof arguments); `bench.py` reads the approximations and counts from it (`Round64 ×27` for lj_F). Rung 1's last open item.

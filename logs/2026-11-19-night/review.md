@@ -6,6 +6,7 @@
 - **Gradient over the reals:** `neg_grad_pair_sum`, `grad_symbolic` and `pair_force … using c`. The directive chooses the force's form, and the derivative is proven.
 - **Memory:** one buffer per array, through `Storable`, `PackedArray` and `ByteArray` load/store; a store lowering; buffers in loop states kept in memory; the runtime copies a written buffer unless it is exclusive.
 - **`promote_slots`** keeps atom `i`'s force in the inner loop's state. Without it LLVM keeps `out[3i]` in memory (possible aliasing), and the code was 10–15% slower than Rust.
+- **Trust report** now lists the preconditions too, and `bench.py` reads the approximations and their counts from it. This closes rung 1's last item.
 - **Lowering:** tuple loop states, loops bound by `let` with code after them, and bound proofs without the execution hypotheses (lowering `lj_F` takes 0.3 s, down from 5 s).
 
 ## Needs review
@@ -28,11 +29,11 @@
 
 | Target | Plato | Rust | Ratio | Results |
 |---|---|---|---|---|
-| `lj_pair_U` | 2.3 ns | 2.3 ns | 1.01 | bit for bit |
-| `lj_U` (n=2000) | 2.60 ms | 2.63 ms | 0.99 | bit for bit |
-| `lj_F` (n=2000) | 4.77 ms | 4.85 ms | 0.99 | bit for bit |
+| `lj_pair_U` | 2.3 ns | 2.2 ns | 1.01 | bit for bit |
+| `lj_U` (n=2000) | 2.63 ms | 2.64 ms | 1.00 | bit for bit |
+| `lj_F` (n=2000) | 4.85 ms | 4.76 ms | 1.02 | bit for bit |
 
-`lj_F` is new. Rungs 1 and 2 are unchanged on the new memory model.
+`lj_F` is new. Over the last two suite runs it was between 0.99 and 1.02. Rungs 1 and 2 are unchanged on the new memory model.
 
 ## Next
 
@@ -42,4 +43,4 @@ Rung 4, the trajectory, starts with a design discussion with you:
 - calls from the step to `lj_F`;
 - IO.
 
-Until then, the trust report (the open rung 1 item), so that `bench.py` reads the approximations from it.
+Rungs 1 to 3 have no open items. I stopped here instead of starting rung 4, because its first steps need your decisions.
