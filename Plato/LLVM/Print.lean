@@ -47,6 +47,7 @@ def Inst.print : Inst → String
   | .icmpUlt a b => s!"icmp ult i64 {a.print}, {b.print}"
   | .gep p i => s!"getelementptr i8, ptr {p.print}, i64 {i.print}"
   | .loadF64 p => s!"load double, ptr {p.print}, align 1"
+  | .storeF64 v p => s!"store double {v.print}, ptr {p.print}, align 1"
 
 /-- A `phi` in LLVM syntax, with its destination. -/
 def Phi.print (p : Phi) : String :=
@@ -56,8 +57,12 @@ def Phi.print (p : Phi) : String :=
 /-- A terminator in LLVM syntax. -/
 def Term.print : Term → String
   | .ret ty v => s!"ret {ty.print} {v.print}"
+  | .retVoid => "ret void"
   | .br b => s!"br label %bb{b}"
   | .condBr c t e => s!"br i1 {c.print}, label %bb{t}, label %bb{e}"
+
+/-- The LLVM name of a function's result type. -/
+def Func.retTyName (f : Func) : String := (f.retTy.map Ty.print).getD "void"
 
 /-- A function in LLVM syntax. Pointer parameters are `noalias`: each points to its own buffer. -/
 def Func.print (f : Func) : String :=
@@ -65,16 +70,19 @@ def Func.print (f : Func) : String :=
     if t == .ptr then s!"ptr noalias %a{i}" else s!"{t.print} %a{i}"
   let blocks := f.blocks.zipIdx.map fun (b, i) =>
     let phis := b.phis.map fun p => s!"  {p.print}\n"
-    let insts := b.insts.map fun (d, inst) => s!"  %r{d} = {inst.print}\n"
+    let insts := b.insts.map fun (d, inst) => match inst with
+      | .storeF64 .. => s!"  {inst.print}\n"
+      | _ => s!"  %r{d} = {inst.print}\n"
     s!"bb{i}:\n" ++ String.join phis ++ String.join insts ++ s!"  {b.term.print}\n"
-  s!"define {f.retTy.print} @{f.name}({params}) \{\n" ++ "\n".intercalate blocks ++ "}\n"
+  s!"define {f.retTyName} @{f.name}({params}) \{\n" ++ "\n".intercalate blocks ++ "}\n"
 
 /-- The name of a function's entry point. -/
 def Func.entryName (f : Func) : String := f.name ++ "_entry"
 
 /-- The entry point `void NAME_entry(ptr %args, ptr %ret, ptr %bufs)`, the one calling convention
 of Plato's JIT runtime: it reads each scalar argument's bits from `args`, in order, and each
-pointer argument from `bufs`, in order, calls the function, and writes the result's bits to `ret`. -/
+pointer argument from `bufs`, in order, calls the function, and writes the result's bits, if any,
+to `ret`. -/
 def Func.printEntry (f : Func) : String :=
   let (loads, _, _) := f.params.zipIdx.foldl (init := ("", 0, 0)) fun (acc, ns, nb) (t, i) =>
     if t == .ptr then
@@ -82,8 +90,10 @@ def Func.printEntry (f : Func) : String :=
     else
       (acc ++ s!"  %p{i} = getelementptr i64, ptr %args, i64 {ns}\n  %a{i} = load {t.print}, ptr %p{i}\n", ns + 1, nb)
   let args := ", ".intercalate <| f.params.zipIdx.map fun (t, i) => s!"{t.print} %a{i}"
-  s!"define void @{f.entryName}(ptr %args, ptr %ret, ptr %bufs) \{\n" ++ loads ++
-    s!"  %r = call {f.retTy.print} @{f.name}({args})\n  store {f.retTy.print} %r, ptr %ret\n  ret void\n}\n"
+  let callRet := match f.retTy with
+    | some t => s!"  %r = call {t.print} @{f.name}({args})\n  store {t.print} %r, ptr %ret\n"
+    | none => s!"  call void @{f.name}({args})\n"
+  s!"define void @{f.entryName}(ptr %args, ptr %ret, ptr %bufs) \{\n" ++ loads ++ callRet ++ "  ret void\n}\n"
 
 /-- The module compiled by the JIT runtime: the function and its entry point. -/
 def Func.printModule (f : Func) : String := f.print ++ "\n" ++ f.printEntry

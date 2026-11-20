@@ -29,8 +29,8 @@ namespace Plato.LLVM
 open Lean Meta Elab Command
 
 /-- The Float64 result of a call, or `0` bits if it got stuck. -/
-def resultF64 : Option Val → F64
-  | some (.f64 x) => x
+def resultF64 : Option Result → F64
+  | some (some (.f64 x), _) => x
   | _ => ⟨0⟩
 
 /-- The counter, read as a natural number, is at least the value of the loop's lower bound. -/
@@ -81,9 +81,15 @@ def rflFor (eq : Expr) : MetaM Expr := do
 /-- `a = b`, in a type `t : Type`. -/
 def eqE (t a b : Expr) : Expr := mkApp3 (mkConst ``Eq [1]) t a b
 
-/-- `⟨cur, prev, regs⟩`. -/
-def mkState (cur prev : Nat) (regs : Expr) : Expr :=
-  mkApp3 (mkConst ``State.mk) (mkNatLit cur) (mkNatLit prev) regs
+/-- `Mem`. -/
+def memT : Expr := mkConst ``Mem
+
+/-- `Result`, what a call ends with. -/
+def resultT : Expr := mkApp2 (mkConst ``Prod [0, 0]) optValT memT
+
+/-- `⟨cur, prev, regs, mem⟩`. -/
+def mkState (cur prev : Nat) (regs mem : Expr) : Expr :=
+  mkApp4 (mkConst ``State.mk) (mkNatLit cur) (mkNatLit prev) regs mem
 
 /-- `regs.set d v`. -/
 def setE (regs : Expr) (d : Nat) (v : Expr) : Expr := mkApp3 (mkConst ``Regs.set) regs (mkNatLit d) v
@@ -97,17 +103,23 @@ def mkVal (ty : Ty) (e : Expr) : Expr :=
   | .i1 => mkApp (mkConst ``Val.i1) e
   | .f32 => mkApp (mkConst ``Val.f32) e
 
-/-- `State ⊕ Val`, what a step returns. -/
-def stepResT : Expr := mkApp2 (mkConst ``Sum [0, 0]) stateT valT
+/-- `State ⊕ Result`, what a step returns. -/
+def stepResT : Expr := mkApp2 (mkConst ``Sum [0, 0]) stateT resultT
 
-/-- `.inl t : State ⊕ Val`. -/
-def inlE (t : Expr) : Expr := mkApp3 (mkConst ``Sum.inl [0, 0]) stateT valT t
+/-- `.inl t : State ⊕ Result`. -/
+def inlE (t : Expr) : Expr := mkApp3 (mkConst ``Sum.inl [0, 0]) stateT resultT t
 
-/-- `.inr v : State ⊕ Val`. -/
-def inrE (v : Expr) : Expr := mkApp3 (mkConst ``Sum.inr [0, 0]) stateT valT v
+/-- `.inr r : State ⊕ Result`. -/
+def inrE (r : Expr) : Expr := mkApp3 (mkConst ``Sum.inr [0, 0]) stateT resultT r
 
-/-- `Exec f mem args s t`. -/
-def execE (f mem args s t : Expr) : Expr := mkAppN (mkConst ``Exec) #[f, mem, args, s, t]
+/-- The result `(v?, mem) : Result`. -/
+def resultE (v? mem : Expr) : Expr := mkApp4 (mkConst ``Prod.mk [0, 0]) optValT memT v? mem
+
+/-- `mem[blk]?`. -/
+def memAtE (mem : Expr) (blk : Nat) : MetaM Expr := mkAppM ``GetElem?.getElem? #[mem, mkNatLit blk]
+
+/-- `Exec f args s t`. -/
+def execE (f args s t : Expr) : Expr := mkAppN (mkConst ``Exec) #[f, args, s, t]
 
 /-- `evalPhis args prev regs phis = some vs`. -/
 def phisEqE (args : Expr) (prev : Nat) (regs phis vs : Expr) : Expr :=
@@ -124,7 +136,7 @@ def twoPow64 : MetaM Expr := mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 64]
 
 /-! The translator. -/
 
-/-- The proof pass's call: the function, the memory and the arguments. -/
+/-- The proof pass's call: the function, the initial memory and the arguments. -/
 structure ProofEnv where
   f : Expr
   mem : Expr
@@ -204,9 +216,10 @@ structure LState where
   /-- Proof pass: each instruction's value and the proof of its evaluation. -/
   vals : Array Expr := #[]
   pfs : Array Expr := #[]
-  /-- Proof pass: the registers on entry to the current block, the region's start state, and a
-  proof of `Exec start ⟨cur, prev, curRegs⟩`. -/
+  /-- Proof pass: the registers and memory on entry to the current block, the region's start
+  state, and a proof of `Exec start ⟨cur, prev, curRegs, curMem⟩`. -/
   curRegs : Expr := default
+  curMem : Expr := default
   start : Expr := default
   pre : Expr := default
 
@@ -246,7 +259,7 @@ def emit (i : Inst) (ty : Ty) (e : Option Expr) (val : Expr) (pf : Expr → Lowe
 /-- The proof by `rfl` that `i` evaluates to `val` from `regs`. -/
 def evalRfl (i : Inst) (val regs : Expr) : LowerM Expr := do
   let some env ← proofEnv? | return default
-  rflFor (eqE optValT (mkApp4 (mkConst ``Inst.eval) env.mem env.args regs (toExpr i)) (someE valT val))
+  rflFor (eqE optValT (mkApp4 (mkConst ``Inst.eval) (← get).curMem env.args regs (toExpr i)) (someE valT val))
 
 /-- The natural-number value `a` of a `UInt64` term `A` with a proof of `a = A.toNat`. Sums and
 products are proven below `2 ^ 64`; other terms are their own `toNat`. -/
@@ -321,27 +334,30 @@ partial def lowerExpr (e : Expr) : LowerM Operand := do
       let hp ← rflFor (eqE optValT (mkApp3 (mkConst ``Operand.eval) env.args regs (toExpr p))
         (someE valT addr))
       let bA := mkConst ``ByteArray
-      let hm ← rflFor (eqE (optE bA) (mkApp env.mem (mkNatLit buf.blk)) (someE bA buf.buf))
-      return mkAppN (mkConst ``eval_loadF64) #[env.mem, env.args, toExpr p, regs, mkNatLit buf.blk,
+      let mem := (← get).curMem
+      let hm ← rflFor (eqE (optE bA) (← memAtE mem buf.blk) (someE bA buf.buf))
+      return mkAppN (mkConst ``eval_loadF64) #[env.args, mem, toExpr p, regs, mkNatLit buf.blk,
         buf.buf, A, hp, hm, ← loadBound buf.buf A]
   notBase
 
-/-- Proof pass: the proof that `insts` run from `regs`, with the recorded values and evaluation
-proofs, give the registers after them. -/
+/-- Proof pass: the proof that `insts` run from `regs` and `mem`, with the recorded values and
+evaluation proofs, give the registers and memory after them. -/
 def runInstsProof (env : ProofEnv) (insts : List (Nat × Inst)) (vals pfs : List Expr)
-    (regs : Expr) : MetaM Expr := do
-  let optRegs := optE (mkConst ``Regs)
-  let run (l : List (Nat × Inst)) (r : Expr) := mkApp4 (mkConst ``runInsts) env.mem env.args (toExpr l) r
+    (regs mem : Expr) : MetaM Expr := do
+  let rmT := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Regs) memT
+  let optRM := optE rmT
+  let run (l : List (Nat × Inst)) (r : Expr) := mkApp4 (mkConst ``runInsts) env.args (toExpr l) r mem
   match insts, vals, pfs with
   | (d, i) :: rest, v :: vs, p :: ps =>
     let regs' := setE regs d v
-    let tail ← runInstsProof env rest vs ps regs'
+    let tail ← runInstsProof env rest vs ps regs' mem
     let final := (← inferType tail).appArg!
-    let head := mkAppN (mkConst ``runInsts_cons) #[env.mem, env.args, mkNatLit d, toExpr i,
+    let head := mkAppN (mkConst ``runInsts_cons) #[env.args, mem, mkNatLit d, toExpr i,
       toExpr rest, regs, v, p]
-    return mkAppN (mkConst ``Eq.trans [1]) #[optRegs, run ((d, i) :: rest) regs, run rest regs', final,
+    return mkAppN (mkConst ``Eq.trans [1]) #[optRM, run ((d, i) :: rest) regs, run rest regs', final,
       head, tail]
-  | _, _, _ => rflFor (eqE optRegs (run [] regs) (someE (mkConst ``Regs) regs))
+  | _, _, _ => rflFor (eqE optRM (run [] regs)
+      (someE rmT (mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Regs) memT regs mem)))
 
 /-- Finishes the current block with terminator `t`. Returns the block and the registers after
 its instructions. -/
@@ -356,23 +372,23 @@ def closeBlock (t : Term) : LowerM (Block × Expr) := do
 def stepProof (b : Block) (res : Expr) : LowerM Expr := do
   let some env ← proofEnv? | return default
   let s ← get
-  let st := mkState s.cur s.prev s.curRegs
+  let st := mkState s.cur s.prev s.curRegs s.curMem
   let regs ← regsNow
-  let pfn := mkAppN (mkConst ``step_of) #[env.f, env.mem, env.args, st, toExpr b,
-    mkApp (mkConst ``List.nil [0]) entryT, regs]
+  let pfn := mkAppN (mkConst ``step_of) #[env.f, env.args, st, toExpr b,
+    mkApp (mkConst ``List.nil [0]) entryT, regs, s.curMem]
   let .forallE _ hbTy (.forallE _ hphiTy (.forallE _ hinsTy _ _) _) _ ← inferType pfn
     | throwError "plato_lower: unexpected type of step_of"
-  let hins ← runInstsProof env s.insts.toList s.vals.toList s.pfs.toList s.curRegs
+  let hins ← runInstsProof env s.insts.toList s.vals.toList s.pfs.toList s.curRegs s.curMem
   let p := mkApp3 pfn (← rflFor hbTy) (← rflFor hphiTy) (hint hins hinsTy)
-  return hint p (eqE (optE stepResT) (mkApp4 (mkConst ``step) env.f env.mem env.args st) (someE stepResT res))
+  return hint p (eqE (optE stepResT) (mkApp3 (mkConst ``step) env.f env.args st) (someE stepResT res))
 
 /-- Proof pass: the region's execution extended by the current block's step `hstep` to `next`. -/
 def extendPre (hstep next : Expr) : LowerM Expr := do
   let some env ← proofEnv? | return default
   let s ← get
-  let st := mkState s.cur s.prev s.curRegs
-  let single := mkAppN (mkConst ``Exec.single) #[env.f, env.mem, env.args, st, next, hstep]
-  return mkAppN (mkConst ``Exec.trans) #[env.f, env.mem, env.args, s.start, st, next, s.pre, single]
+  let st := mkState s.cur s.prev s.curRegs s.curMem
+  let single := mkAppN (mkConst ``Exec.single) #[env.f, env.args, st, next, hstep]
+  return mkAppN (mkConst ``Exec.trans) #[env.f, env.args, s.start, st, next, s.pre, single]
 
 /-- The goal of a region with continuation `cont`. -/
 def contGoal : Cont → LowerM Expr
@@ -386,9 +402,10 @@ def finishRegion (o : Operand) (ty : Ty) (v : Expr) : Cont → LowerM Expr
     let (b, _) ← closeBlock (.ret ty o)
     let some env ← proofEnv? | return default
     let s ← get
-    let hret ← stepProof b (inrE (mkVal ty v))
-    let p := mkAppN (mkConst ``run_of_exec) #[env.f, env.mem, env.args, mkState s.cur s.prev s.curRegs,
-      mkVal ty v, s.pre, hret]
+    let res := resultE (someE valT (mkVal ty v)) s.curMem
+    let hret ← stepProof b (inrE res)
+    let p := mkAppN (mkConst ``run_of_exec) #[env.f, env.args, env.mem,
+      mkState s.cur s.prev s.curRegs s.curMem, res, s.pre, hret]
     return hint p (← read).topGoal
   | .latch k => do
     let info := (← get).loops[k]!
@@ -415,12 +432,12 @@ def finishRegion (o : Operand) (ty : Ty) (v : Expr) : Cont → LowerM Expr
     | some env =>
       let hdr := (← read).blocks[info.H]!
       modify fun (s : LState) => { s with blocks := s.blocks.set! info.H hdr }
-      let next := mkState info.H L regs
+      let next := mkState info.H L regs (← get).curMem
       let pre ← extendPre (← stepProof b (inlE next)) next
       let phisE := mkApp (mkConst ``Block.phis) (toExpr hdr)
       let vs := mkApp2 info.asg iNext (mkApp2 info.body info.counter info.state)
       let phiT := phisEqE env.args L regs phisE vs
-      let execT := execE env.f env.mem env.args info.start next
+      let execT := execE env.f env.args info.start next
       return mkAppN (mkConst ``Exists.intro [1]) #[mkConst ``Regs, info.goal.appArg!, regs,
         mkApp4 (mkConst ``And.intro) execT phiT pre (← rflFor phiT)]
 
@@ -430,7 +447,7 @@ structure Kernel where
   argOps : Array (Expr × Operand)
   /-- The array inputs. -/
   bufs : Array Buf
-  /-- The memory, `Mem.ofList` of the buffers. -/
+  /-- The memory, the list of the buffers. -/
   mem : Expr
   /-- The arguments of the call, a list of `Val`. -/
   argList : Expr
@@ -485,7 +502,8 @@ partial def lowerLoop (e : Expr) (cont : Cont) : LowerM Expr := do
   let P := (← get).cur
   let (bP, regsP) ← closeBlock (.br H)
   let env? ← proofEnv?
-  let st1 := mkState H P regsP
+  let memP := (← get).curMem
+  let st1 := mkState H P regsP memP
   let preP ← if env?.isSome then extendPre (← stepProof bP (inlE st1)) st1 else pure default
   let outerStart := (← get).start
   let k := (← get).loops.size
@@ -513,19 +531,20 @@ partial def lowerLoop (e : Expr) (cont : Cont) : LowerM Expr := do
         withLocalDecl `R .default (mkConst ``Regs) fun R => do
         withLocalDecl `hlo .default (← mkAppM ``LE.le #[lo, i]) fun hlo => do
         withLocalDecl `hlt .default (← mkAppM ``LT.lt #[i, hi]) fun hlt => do
+        withLocalDecl `hinv .default (mkConst ``True) fun hinv => do
           let regsB := setE (mkApp2 (mkConst ``setAll) R (mkApp2 asg i s)) rc
             (mkVal .i1 (mkConst ``Bool.true))
-          let start := mkState B H regsB
+          let start := mkState B H regsB memP
           let phisE := mkApp (mkConst ``Block.phis) (toExpr (← read).blocks[H]!)
           let iNext ← mkAppM ``HAdd.hAdd #[i, ← mkNumeral (mkConst ``UInt64) 1]
           let goal ← withLocalDecl `R' .default (mkConst ``Regs) fun R' => do
-            let ex := execE env.f env.mem env.args start (mkState H L R')
+            let ex := execE env.f env.args start (mkState H L R' memP)
             let ph := phisEqE env.args L R' phisE (mkApp2 asg iNext (mkApp2 body i s))
             return mkApp2 (mkConst ``Exists [1]) (mkConst ``Regs)
               (← mkLambdaFVars #[R'] (mkApp2 (mkConst ``And) ex ph))
-          let pre := mkAppN (mkConst ``Exec.refl) #[env.f, env.mem, env.args, start]
+          let pre := mkAppN (mkConst ``Exec.refl) #[env.f, env.args, start]
           modify fun (st : LState) => { st with loops := st.loops.modify k fun l => { l with start := start, goal := goal } }
-          modify fun (st : LState) => { st with curRegs := regsB, start := start, pre := pre }
+          modify fun (st : LState) => { st with curRegs := regsB, curMem := memP, start := start, pre := pre }
           -- The counter's bounds as natural numbers, for `discharge_bounds`.
           let f1 ← mkAppM ``le_toNat_of #[hlo, plo]
           let f2 ← mkAppM ``lt_toNat_of #[hlt, phi]
@@ -533,7 +552,7 @@ partial def lowerLoop (e : Expr) (cont : Cont) : LowerM Expr := do
           let pf ← withLocalDecl `hlo' .default (← inferType f1) fun h1 =>
             withLocalDecl `hlt' .default t2 fun h2 => do
               mkLambdaFVars #[h1, h2] (← lowerRegion (body.beta #[i, s]) (.latch k))
-          pure (some (← mkLambdaFVars #[i, s, R, hlo, hlt] (mkApp2 pf f1 f2)))
+          pure (some (← mkLambdaFVars #[i, s, R, hlo, hlt, hinv] (mkApp2 pf f1 f2)))
       | _, _ =>
         discard <| lowerRegion (body.beta #[i, s]) (.latch k)
         pure none
@@ -542,9 +561,12 @@ partial def lowerLoop (e : Expr) (cont : Cont) : LowerM Expr := do
     modify fun (st : LState) => { st with cur := X, prev := H, insts := #[], known := exitKnown, vals := #[],
                                           pfs := #[], start := outerStart }
     let (some env, some hbody) := (env?, hbody?) | finishRegion (.reg rs) sTy e cont
-    let c := mkAppN (mkConst ``exec_loop) #[env.f, env.mem, env.args, S, mkNatLit H, mkNatLit B,
+    -- The loop writes no memory: the memory function is constant and the invariant trivial.
+    let mm ← withLocalDecl `s .default S fun s' => mkLambdaFVars #[s'] memP
+    let inv ← withLocalDecl `s .default S fun s' => mkLambdaFVars #[s'] (mkConst ``True)
+    let c := mkAppN (mkConst ``exec_loop) #[env.f, env.args, S, mkNatLit H, mkNatLit B,
       mkNatLit X, mkNatLit P, mkNatLit L, mkNatLit ri, mkNatLit rc, toExpr (← read).blocks[H]!,
-      toExpr oHi, lo, hi, init, body, asg]
+      toExpr oHi, lo, hi, init, body, asg, mm, inv]
     let .forallE _ hHTy (.forallE _ hinsTy (.forallE _ htermTy (.forallE _ hriTy
         (.forallE _ hhiTy _ _) _) _) _) _ ← inferType c
       | throwError "plato_lower: unexpected type of exec_loop"
@@ -552,9 +574,10 @@ partial def lowerLoop (e : Expr) (cont : Cont) : LowerM Expr := do
       mkLambdaFVars xs (← rflFor eq)
     let c := mkAppN c #[← rflFor hHTy, ← rflFor hinsTy, ← rflFor htermTy, ← forallRfl hriTy,
       ← forallRfl hhiTy, regsP]
-    let .forallE _ hentryTy (.forallE _ hbodyTy _ _) _ ← inferType c
+    let .forallE _ hentryTy (.forallE _ _ (.forallE _ hpresTy (.forallE _ hbodyTy _ _) _) _) _ ← inferType c
       | throwError "plato_lower: unexpected type of exec_loop"
-    let hloop := mkApp2 c (← rflFor hentryTy) (hint hbody hbodyTy)
+    let hpres ← forallTelescope hpresTy fun xs _ => mkLambdaFVars xs (mkConst ``True.intro)
+    let hloop := mkAppN c #[← rflFor hentryTy, mkConst ``True.intro, hpres, hint hbody hbodyTy]
     let p1 := (← inferType hloop).appArg!
     let goal ← contGoal cont
     withLocalDecl `R' .default (mkConst ``Regs) fun R' => do
@@ -565,8 +588,9 @@ partial def lowerLoop (e : Expr) (cont : Cont) : LowerM Expr := do
         withLocalDecl `hex .default hexTy fun hex => do
           let stX := hexTy.appArg!
           let some regsX := stX.getAppArgs[2]? | throwError "plato_lower: unexpected exit state"
-          modify fun (st : LState) => { st with curRegs := regsX,
-                                                pre := mkAppN (mkConst ``Exec.trans) #[env.f, env.mem, env.args, outerStart, st1, stX, preP, hex] }
+          let some memX := stX.getAppArgs[3]? | throwError "plato_lower: unexpected exit state"
+          modify fun (st : LState) => { st with curRegs := regsX, curMem := memX.headBeta,
+                                                pre := mkAppN (mkConst ``Exec.trans) #[env.f, env.args, outerStart, st1, stX, preP, hex] }
           let rest ← finishRegion (.reg rs) sTy e cont
           let inner := mkAppN (mkConst ``Exists.elim [1]) #[mkConst ``UInt64, p2, goal, h1,
             ← mkLambdaFVars #[iEnd, hex] rest]
@@ -600,7 +624,7 @@ def mkKernel (xs ws : Array Expr) (body : Expr) : MetaM Kernel := do
     bufs := bufs.push { x, buf := mkApp3 (mkConst ``Subtype.val [u]) α pred x, blk, arg := params.size }
     vals := vals.push (mkApp2 (mkConst ``Val.ptr) (mkNatLit blk) (← mkNumeral (mkConst ``UInt64) 0))
     params := params.push .ptr
-  let mem := mkApp (mkConst ``Mem.ofList) (← mkListLit (mkConst ``ByteArray) (bufs.map (·.buf)).toList)
+  let mem ← mkListLit (mkConst ``ByteArray) (bufs.map (·.buf)).toList
   let argList ← mkListLit valT vals.toList
   return { params := params.toList, argOps := argOps, bufs, mem, argList := argList,
            body := body, retTy := ← tyOf (← inferType body) }
@@ -628,11 +652,12 @@ def withKernel {α} (val : Expr) (k : Array Expr → Array Expr → Kernel → T
 proof pass) and the final state. -/
 def lowerPass (kn : Kernel) (ctx : Ctx) : Term.TermElabM (Expr × LState) := do
   let regs0 := Expr.lam `r (mkConst ``Nat) (mkApp (mkConst ``Option.none [0]) valT) .default
-  let start := mkState 0 0 regs0
+  let start := mkState 0 0 regs0 kn.mem
   let pre := match ctx.env with
-    | some env => mkAppN (mkConst ``Exec.refl) #[env.f, env.mem, env.args, start]
+    | some env => mkAppN (mkConst ``Exec.refl) #[env.f, env.args, start]
     | none => default
-  let init : LState := { blocks := #[{ insts := [], term := .br 0 }], curRegs := regs0, start := start, pre := pre }
+  let init : LState := { blocks := #[{ insts := [], term := .br 0 }], curRegs := regs0, curMem := kn.mem,
+                         start := start, pre := pre }
   (lowerRegion kn.body .ret ctx).run init
 
 /-- `funext` over the arguments `xs`: `f = g` from a proof `p` of `f xs = g xs`. -/
@@ -673,23 +698,23 @@ def elabPlatoLower : CommandElab := fun stx => do
             (← mkEq v.appArg! (mkApp (mkConst ``UInt64.toNat) w)))
       let ctx : Ctx := { argOps := kn.argOps, bufs := kn.bufs, natVals := natVals }
       let (_, s1) ← lowerPass kn ctx
-      let func : Func := { name := sym, params := kn.params, retTy := kn.retTy, blocks := s1.blocks.toList }
+      let func : Func := { name := sym, params := kn.params, retTy := some kn.retTy, blocks := s1.blocks.toList }
       -- Compiled, so `plato_native` can evaluate it.
       addAndCompile <| .defnDecl {
         name := llvm, levelParams := [], type := mkConst ``Func, value := toExpr func
         hints := .abbrev, safety := .safe }
       let f := mkConst llvm
       let runE := mkApp3 (mkConst ``run) f kn.mem kn.argList
-      let ret := someE valT (mkVal kn.retTy kn.body)
+      let ret := someE resultT (resultE (someE valT (mkVal kn.retTy kn.body)) kn.mem)
       let env : ProofEnv := { f := f, mem := kn.mem, args := kn.argList }
-      let ctx2 := { ctx with env := some env, topGoal := eqE optValT runE ret,
+      let ctx2 := { ctx with env := some env, topGoal := eqE (optE resultT) runE ret,
                              blocks := s1.blocks, latches := s1.latches }
       let (thm, s2) ← lowerPass kn ctx2
       unless toExpr s2.blocks.toList == toExpr func.blocks do
         throwError "plato_lower: the proof pass emitted a different function"
       let result := mkApp (mkConst ``resultF64) runE
       -- `PREV xs = NAME xs`, from `resultF64 (some (.f64 body)) = body`.
-      let cg := mkAppN (mkConst ``congrArg [1, 1]) #[optValT, mkConst ``F64, runE, ret,
+      let cg := mkAppN (mkConst ``congrArg [1, 1]) #[optE resultT, mkConst ``F64, runE, ret,
         mkConst ``resultF64, thm]
       let leaf := mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``F64, result, mkApp (mkConst ``resultF64) ret, cg]
       let leaf := hint (← mkLambdaFVars ws leaf)
@@ -701,15 +726,14 @@ def elabPlatoLower : CommandElab := fun stx => do
     addStageThm (name ++ `eq) eqTy (hint pf eqTy)
     addStageChain name prev (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
 
-/-- The runtime call replacing `resultF64 (run f (Mem.ofList bufs) [v₀, …])`: the entry point
+/-- The runtime call replacing `resultF64 (run f [b₀, …] [v₀, …])`: the entry point
 called on the bits of each scalar argument and on the buffers, its result read as a Float64. -/
 def nativeCall (entry t : Expr) : Option Expr := do
   guard (t.isAppOfArity ``resultF64 1)
   let r := t.appArg!
   guard (r.isAppOfArity ``run 3)
   let #[_, mem, args] := r.getAppArgs | none
-  guard (mem.isAppOfArity ``Mem.ofList 1)
-  let bufs := mkApp2 (mkConst ``List.toArray [0]) (mkConst ``ByteArray) mem.appArg!
+  let bufs := mkApp2 (mkConst ``List.toArray [0]) (mkConst ``ByteArray) mem
   let (_, vals) ← args.listLit?
   let bits := vals.filterMap fun v =>
     if v.isAppOfArity ``Val.f64 1 then some (mkApp (mkConst ``F64.toUInt64) v.appArg!)

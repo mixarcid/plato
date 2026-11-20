@@ -93,8 +93,9 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `Storable` with `F64` and `UInt64` instances; byte reads and writes on `ByteArray`; `read_write_same`, `read_write_disjoint`, `size_store`, `write_of_not_fit`
 - [x] `PackedArray α n`, `F64Array n := PackedArray F64 n`, `PackedArray.zero n`
 - [x] `fn_to_mem` reads each input from its own buffer; `Mem.pack` removed
-- [ ] LLVM: memory `Nat → Option ByteArray` in the state, pointers `(block, offset)`, typed `load` and `store`, `ret void`, `run` returning the final memory; `align 1` and `noalias` in the printer
-- [ ] `exec_loop` with memory over an abstract base and a state invariant; loops bound by `let` with code after them; tuple states
+- [x] LLVM: memory `List ByteArray` in the state, pointers `(block, offset)`, `load` and `store` of `double`, `ret void`, `run` returning the final memory; `align 1` and `noalias` in the printer
+- [x] `exec_loop` with the memory a function of the loop state, and a state invariant
+- [ ] Loops bound by `let` with code after them; tuple states
 - [x] Runtime and entry point: a list of buffers
 - [ ] Written buffers owned and copied unless exclusive
 - [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged

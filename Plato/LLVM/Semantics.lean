@@ -4,8 +4,10 @@ import Plato.Buffer
 /-!
 The semantics of the LLVM data type: an interpreter that runs one whole block per step, on a
 budget of blocks, and gets stuck (`none`) on anything undefined, such as a load outside a
-buffer. Memory is one byte array per allocated block, and a pointer is a block and a byte offset. Float instructions compute the float model's operations, so a straight-line function's
-meaning reduces by `rfl` to a Base term. `run` is the value returned for some budget.
+buffer. Memory is a list of byte arrays, one per block, and a pointer is a block and a byte
+offset. Float instructions compute the float model's operations and a store writes with
+`ByteArray.store`, so a straight-line function's meaning reduces by `rfl` to a Base term. `run`
+is the result and final memory for some budget.
 -/
 
 namespace Plato.LLVM
@@ -21,20 +23,23 @@ inductive Val
   | f32 (x : F32)
   | f64 (x : F64)
 
-/-- The memory: the bytes of each allocated block. -/
-abbrev Mem := Nat → Option ByteArray
-
-/-- The memory whose blocks are the buffers `l`, in order. -/
-def Mem.ofList (l : List ByteArray) : Mem := fun k => l[k]?
+/-- The memory: the bytes of each block, in order. A list, so that a store into a list of
+symbolic buffers reduces by `rfl`. -/
+abbrev Mem := List ByteArray
 
 /-- The registers. -/
 abbrev Regs := Nat → Option Val
 
-/-- The interpreter state: the current block, the block execution came from, and the registers. -/
+/-- The interpreter state: the current block, the block execution came from, the registers and
+the memory. -/
 structure State where
   cur : Nat
   prev : Nat
   regs : Regs
+  mem : Mem
+
+/-- What a call ends with: the returned value, if any, and the final memory. -/
+abbrev Result := Option Val × Mem
 
 /-- The registers with `d` set to `v`. -/
 def Regs.set (regs : Regs) (d : Nat) (v : Val) : Regs := fun j => if j = d then some v else regs j
@@ -61,7 +66,7 @@ def IOp.apply : IOp → UInt64 → UInt64 → UInt64
 
 /-- The Float64 at byte offset `a` of block `blk`, or `none` unless all eight bytes are inside. -/
 def load (mem : Mem) (blk : Nat) (a : UInt64) : Option Val :=
-  match mem blk with
+  match mem[blk]? with
   | some b => if a.toNat + 8 ≤ b.size then some (.f64 (b.load F64 a)) else none
   | none => none
 
@@ -101,6 +106,17 @@ def Inst.eval (mem : Mem) (args : List Val) (regs : Regs) : Inst → Option Val
     match p.eval args regs with
     | some (.ptr b x) => load mem b x
     | _ => none
+  | .storeF64 _ _ => none
+
+/-- The memory after `store double v, ptr p`, or `none` unless `v` is a Float64 and all eight
+bytes are inside the pointer's block. -/
+def storeF64 (mem : Mem) (args : List Val) (regs : Regs) (v p : Operand) : Option Mem :=
+  match v.eval args regs, p.eval args regs with
+  | some (.f64 x), some (.ptr blk a) =>
+    match mem[blk]? with
+    | some b => if a.toNat + 8 ≤ b.size then some (mem.set blk (b.store a x)) else none
+    | none => none
+  | _, _ => none
 
 /-- The operand a `phi` takes when coming from block `prev`. -/
 def incomingFrom (prev : Nat) : List (Operand × Nat) → Option Operand
@@ -120,58 +136,67 @@ def setAll (regs : Regs) : List (Nat × Val) → Regs
   | [] => regs
   | (d, v) :: rest => setAll (regs.set d v) rest
 
-/-- Runs a block's instructions in order, each writing its register. -/
-def runInsts (mem : Mem) (args : List Val) : List (Nat × Inst) → Regs → Option Regs
-  | [], regs => some regs
-  | (d, i) :: rest, regs =>
-    match i.eval mem args regs with
-    | some v => runInsts mem args rest (regs.set d v)
-    | none => none
+/-- Runs a block's instructions in order: a store writes the memory, any other instruction its
+register. -/
+def runInsts (args : List Val) : List (Nat × Inst) → Regs → Mem → Option (Regs × Mem)
+  | [], regs, mem => some (regs, mem)
+  | (d, i) :: rest, regs, mem =>
+    match i with
+    | .storeF64 v p =>
+      match storeF64 mem args regs v p with
+      | some mem' => runInsts args rest regs mem'
+      | none => none
+    | _ =>
+      match i.eval mem args regs with
+      | some v => runInsts args rest (regs.set d v) mem
+      | none => none
 
-/-- What a terminator of block `cur` does with the registers: the next state, or the returned
-value. -/
-def Term.next (args : List Val) (cur : Nat) (regs : Regs) : Term → Option (State ⊕ Val)
-  | .ret _ v => (v.eval args regs).map .inr
-  | .br t => some (.inl ⟨t, cur, regs⟩)
+/-- What a terminator of block `cur` does with the registers and memory: the next state, or the
+call's result. -/
+def Term.next (args : List Val) (cur : Nat) (regs : Regs) (mem : Mem) : Term → Option (State ⊕ Result)
+  | .ret _ v => (v.eval args regs).map fun x => .inr (some x, mem)
+  | .retVoid => some (.inr (none, mem))
+  | .br t => some (.inl ⟨t, cur, regs, mem⟩)
   | .condBr c t e =>
     match c.eval args regs with
-    | some (.i1 true) => some (.inl ⟨t, cur, regs⟩)
-    | some (.i1 false) => some (.inl ⟨e, cur, regs⟩)
+    | some (.i1 true) => some (.inl ⟨t, cur, regs, mem⟩)
+    | some (.i1 false) => some (.inl ⟨e, cur, regs, mem⟩)
     | _ => none
 
-/-- Runs the current block: either the next state, or the returned value. -/
-def step (f : Func) (mem : Mem) (args : List Val) (s : State) : Option (State ⊕ Val) :=
+/-- Runs the current block: either the next state, or the call's result. -/
+def step (f : Func) (args : List Val) (s : State) : Option (State ⊕ Result) :=
   match f.blocks[s.cur]? with
   | none => none
   | some b =>
     match evalPhis args s.prev s.regs b.phis with
     | none => none
     | some vs =>
-      match runInsts mem args b.insts (setAll s.regs vs) with
+      match runInsts args b.insts (setAll s.regs vs) s.mem with
       | none => none
-      | some regs => b.term.next args s.cur regs
+      | some (regs, mem) => b.term.next args s.cur regs mem
 
 /-- Runs at most `fuel` blocks; `none` if the function gets stuck or the fuel runs out. -/
-def runFor (f : Func) (mem : Mem) (args : List Val) : Nat → State → Option Val
+def runFor (f : Func) (args : List Val) : Nat → State → Option Result
   | 0, _ => none
   | fuel + 1, s =>
-    match step f mem args s with
-    | some (.inr v) => some v
-    | some (.inl s') => runFor f mem args fuel s'
+    match step f args s with
+    | some (.inr r) => some r
+    | some (.inl s') => runFor f args fuel s'
     | none => none
 
-/-- The state at the start of a call: the first block, with no registers set. -/
-def initState : State := ⟨0, 0, fun _ => none⟩
+/-- The state at the start of a call on memory `mem`: the first block, with no registers set. -/
+def initState (mem : Mem) : State := ⟨0, 0, fun _ => none, mem⟩
 
 /-- Calls `f` on the memory `mem` and `args` with a budget of `fuel` blocks. -/
-def call (f : Func) (mem : Mem) (args : List Val) (fuel : Nat) : Option Val :=
-  runFor f mem args fuel initState
+def call (f : Func) (mem : Mem) (args : List Val) (fuel : Nat) : Option Result :=
+  runFor f args fuel (initState mem)
 
 open Classical in
-/-- The value `f` returns on `mem` and `args` for some budget, or `none` if it never returns.
-More budget never changes a returned value (`call_det`), so this is the function's meaning. -/
-def run (f : Func) (mem : Mem) (args : List Val) : Option Val :=
-  if h : ∃ v n, call f mem args n = some v then some (Classical.choose h) else none
+/-- The result and final memory of `f` on `mem` and `args` for some budget, or `none` if it
+never returns. More budget never changes a result (`call_det`), so this is the function's
+meaning. -/
+def run (f : Func) (mem : Mem) (args : List Val) : Option Result :=
+  if h : ∃ r n, call f mem args n = some r then some (Classical.choose h) else none
 
 end
 

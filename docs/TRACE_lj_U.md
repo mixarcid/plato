@@ -282,7 +282,7 @@ fun N _h σ ε pos =>
 ```lean
 fun N _h σ ε pos =>
   let n := N.toUInt64;
-  resultF64 (run lj_U.s15.llvm (Mem.ofList [↑σ, ↑ε, ↑pos]) [Val.i64 n, Val.ptr 0 0, Val.ptr 1 0, Val.ptr 2 0])
+  resultF64 (run lj_U.s15.llvm [↑σ, ↑ε, ↑pos] [Val.i64 n, Val.ptr 0 0, Val.ptr 1 0, Val.ptr 2 0])
 ```
 
 The printed function. Each loop header carries as `phi`s its counter, its accumulator and every value its body or continuation reads; LLVM's optimizer removes the redundant ones.

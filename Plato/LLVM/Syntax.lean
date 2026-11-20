@@ -54,12 +54,16 @@ inductive Inst
   | gep (base idx : Operand)
   /-- `load double, ptr p`. -/
   | loadF64 (p : Operand)
+  /-- `store double v, ptr p`; it defines no register. -/
+  | storeF64 (v p : Operand)
   deriving Inhabited, DecidableEq, Repr, Lean.ToExpr
 
 /-- A block terminator. -/
 inductive Term
   /-- Returns a value from the function. -/
   | ret (ty : Ty) (v : Operand)
+  /-- Returns from a function without a result. -/
+  | retVoid
   /-- Jumps to a block. -/
   | br (b : Nat)
   /-- Jumps to `t` if the `i1` operand is true, else to `e`. -/
@@ -82,11 +86,11 @@ structure Block where
   term : Term
   deriving Inhabited, Repr, Lean.ToExpr
 
-/-- A function. Execution starts at the first block. -/
+/-- A function. Execution starts at the first block. A `void` function has no result type. -/
 structure Func where
   name : String
   params : List Ty
-  retTy : Ty
+  retTy : Option Ty
   blocks : List Block
   deriving Repr, Lean.ToExpr
 

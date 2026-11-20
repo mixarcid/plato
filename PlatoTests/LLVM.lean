@@ -8,7 +8,7 @@ open Plato Plato.LLVM
 def addMul : Func where
   name := "add_mul"
   params := [.f64, .f64]
-  retTy := .f64
+  retTy := some .f64
   blocks := [{ insts := [(0, .fbin .fadd .f64 (.arg 0) (.arg 1)),
                          (1, .fbin .fmul .f64 (.reg 0) (.cF64 0x4000000000000000))],
                term := .ret .f64 (.reg 1) }]
@@ -25,7 +25,7 @@ bb0:
 #eval IO.print addMul.print
 
 example (x y : F64) :
-    call addMul (Mem.ofList []) [.f64 x, .f64 y] 1 = some (.f64 ((x + y) * F64.ofUInt64 0x4000000000000000)) := rfl
+    call addMul [] [.f64 x, .f64 y] 1 = some (some (.f64 ((x + y) * F64.ofUInt64 0x4000000000000000)), []) := rfl
 
 /-! The translator reports the first construct that is not Base. -/
 
