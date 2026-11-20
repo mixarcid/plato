@@ -120,7 +120,7 @@ partial def u64Tele (vars : U64Map) (e : Expr) : TacticM (Expr × Expr) := do
             let pf := mkAppN (← mkLambdaFVars #[x, hx, X, hX] pb) #[v, ← mkEqRefl v, V, pv]
             return (e', ← mkExpectedTypeHint pf (← mkEq e e'))
     else
-      let (v', pv) ← u64Val vars v
+      let (v', pv) ← u64Tele vars v
       withLocalDecl n .default ty fun x => do
         let (B, pb) ← u64Tele vars (b.instantiate1 x)
         let e' := Expr.letE n ty v' (B.abstract #[x]) false

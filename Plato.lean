@@ -9,6 +9,7 @@ import Plato.PairForce
 import Plato.Points
 import Plato.Bounds
 import Plato.ToMem
+import Plato.Promote
 import Plato.ToU64
 import Plato.Structure
 import Plato.Session

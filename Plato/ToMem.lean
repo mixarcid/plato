@@ -5,9 +5,10 @@ import Plato.Loop
 `fn_to_mem`: the conv tactic that moves a function from `PackedArray`s to their buffers. Each
 read `x.get k` becomes `x.1.read α (s * k)` and each write `x.set k y` becomes
 `x.1.write (s * k) y`, where `s` is the byte size of `α` as a literal; each `let` and loop state
-of a `PackedArray` type becomes its `ByteArray`, and a `PackedArray` result is read back from its
+whose type holds a `PackedArray` (a packed array, or a tuple with one inside) becomes its memory
+form, with each array replaced by its buffer, and a `PackedArray` result is read back from its
 buffer with `PackedArray.ofBuf`. Exact: reads, writes and `let`s are equal by definition, and each
-loop by `Loop.range_map` with `Subtype.val`. The lowering theorem proves the accesses in bounds.
+loop by `Loop.range_map` with the map to the memory form. The lowering theorem proves the accesses in bounds.
 See `fn_to_mem` in `docs/TRANSFORMATIONS.md`.
 -/
 
@@ -39,33 +40,67 @@ def memVal (e : Expr) : MetaM Expr :=
     let off ← mkAppM ``HMul.hMul #[← storableSize α inst, k]
     return .done (mkApp4 (mkConst ``ByteArray.read) (← bufOf x) α inst off))
 
-/-- `fun b => B[x.1 := b]` for a variable `x` of a `PackedArray` type, failing if `B` uses `x`
-other than through its buffer. -/
-def abstractBuf (x B : Expr) : MetaM Expr := do
-  let xb ← bufOf x
-  withLocalDecl ((← x.fvarId!.getUserName).appendAfter "b") .default (← inferType xb) fun b => do
-    let B' := B.replace fun t => if t == xb then some b else none
+/-- Whether `ty` is a `PackedArray` type or a tuple with one inside. -/
+partial def hasArr (ty : Expr) : MetaM Bool := do
+  if ← isPackedArray ty then return true
+  let ty ← whnfR ty
+  if ty.isAppOfArity ``Prod 2 then return (← hasArr (ty.getArg! 0)) || (← hasArr (ty.getArg! 1))
+  return false
+
+/-- The memory form of a type: a `PackedArray` is its buffer, a tuple is taken componentwise. -/
+partial def memTy (ty : Expr) : MetaM Expr := do
+  if ← isPackedArray ty then return mkConst ``ByteArray
+  let ty' ← whnfR ty
+  if ty'.isAppOfArity ``Prod 2 then
+    return mkApp2 (mkConst ``Prod [0, 0]) (← memTy (ty'.getArg! 0)) (← memTy (ty'.getArg! 1))
+  return ty
+
+/-- The memory form of a term `e`, by its type: `e.1` for a packed array, the tuple of the
+components' memory forms for a tuple, and `e` otherwise. -/
+partial def memOf (e : Expr) : MetaM Expr := do
+  let ty ← inferType e
+  if ← isPackedArray ty then return ← bufOf e
+  if (← whnfR ty).isAppOfArity ``Prod 2 && (← hasArr ty) then
+    return ← mkAppM ``Prod.mk #[← memOf (← mkAppM ``Prod.fst #[e]), ← memOf (← mkAppM ``Prod.snd #[e])]
+  return e
+
+/-- Pairs of the leaves of the memory form of `x` and the matching projections of `xb`. -/
+partial def memLeaves (x xb : Expr) : MetaM (Array (Expr × Expr)) := do
+  let ty ← inferType x
+  if ← isPackedArray ty then return #[(← bufOf x, xb)]
+  if (← whnfR ty).isAppOfArity ``Prod 2 && (← hasArr ty) then
+    return (← memLeaves (← mkAppM ``Prod.fst #[x]) (← mkAppM ``Prod.fst #[xb])) ++
+      (← memLeaves (← mkAppM ``Prod.snd #[x]) (← mkAppM ``Prod.snd #[xb]))
+  return #[(x, xb)]
+
+/-- `fun xb => B[memOf x := xb]` for a variable `x` whose type holds a packed array, failing if
+`B` uses `x` other than through the leaves of its memory form. -/
+def abstractMem (x B : Expr) : MetaM Expr := do
+  let ty ← inferType x
+  withLocalDecl ((← x.fvarId!.getUserName).appendAfter "b") .default (← memTy ty) fun xb => do
+    let leaves ← memLeaves x xb
+    let B' := B.replace fun t => leaves.findSome? fun (l, r) => if t == l then some r else none
     if B'.containsFVar x.fvarId! then
       throwError "fn_to_mem: {x} is used other than through its buffer in{indentExpr B}"
-    mkLambdaFVars #[b] B'
+    mkLambdaFVars #[xb] B'
 
-/-- The buffer form `T` of a `PackedArray` term `e`, with a proof of `e.1 = T`. A variable `x`
-is `x.1`; a `let` or loop state of a `PackedArray` type is bound as its buffer, which is `x.1`
-of the old variable. -/
+/-- The memory form `T` of a term `e` whose type holds a packed array, with a proof of
+`memOf e = T`. A variable or projection is its memory form; a `let` or loop state whose type holds
+a packed array is bound as its memory form. -/
 partial def memArr (e : Expr) : TacticM (Expr × Expr) := do
   let hint (T pf : Expr) : MetaM (Expr × Expr) := do
-    return (T, ← mkExpectedTypeHint pf (← mkEq (← bufOf e) T))
+    return (T, ← mkExpectedTypeHint pf (← mkEq (← memOf e) T))
   match e with
-  | .fvar _ => hint (← bufOf e) (← mkEqRefl (← bufOf e))
+  | .fvar _ => hint (← memOf e) (← mkEqRefl (← memOf e))
   | .letE n ty v b _ =>
-    if ← isPackedArray ty then
+    if ← hasArr ty then
       let (Tv, pv) ← memArr v
       withLocalDecl n .default ty fun s => do
         let (B, pb) ← memArr (b.instantiate1 s)
-        let Bfun ← abstractBuf s B
+        let Bfun ← abstractMem s B
         let .lam bn bty Bbody _ := Bfun | unreachable!
         let T := Expr.letE bn bty Tv Bbody false
-        -- (let s := v; b).1 = (b v).1 = B[v.1] = B[Tv] = (let sb := Tv; B[sb])
+        -- memOf (let s := v; b) = B[s := v] = Bfun (memOf v) = Bfun Tv = (let sb := Tv; B[sb])
         let p1 := mkApp (← mkLambdaFVars #[s] pb) v
         let p2 ← mkCongrArg Bfun pv
         hint T (← mkEqTrans p1 p2)
@@ -74,8 +109,19 @@ partial def memArr (e : Expr) : TacticM (Expr × Expr) := do
       withLocalDecl n .default ty fun x => do
         let (B, pb) ← memArr (b.instantiate1 x)
         hint (.letE n ty v' (B.abstract #[x]) false) (mkApp (← mkLambdaFVars #[x] pb) v)
+  | .mdata _ b => memArr b
   | _ =>
-    if e.isAppOfArity ``PackedArray.set 6 then
+    if e.isAppOfArity ``Prod.fst 3 || e.isAppOfArity ``Prod.snd 3 then
+      hint (← memOf e) (← mkEqRefl (← memOf e))
+    else if e.isAppOfArity ``Prod.mk 4 then
+      let a := e.getArg! 2
+      let b := e.getArg! 3
+      let (Ta, pa) ← if ← hasArr (← inferType a) then memArr a
+        else do let a' ← memVal a; pure (a', ← mkEqRefl a')
+      let (Tb, pb) ← if ← hasArr (← inferType b) then memArr b
+        else do let b' ← memVal b; pure (b', ← mkEqRefl b')
+      hint (← mkAppM ``Prod.mk #[Ta, Tb]) (← mkCongr (← mkCongrArg (mkApp2 (mkConst ``Prod.mk [0, 0]) (← inferType Ta) (← inferType Tb)) pa) pb)
+    else if e.isAppOfArity ``PackedArray.set 6 then
       let #[α, inst, _, x, k, y] := e.getAppArgs | unreachable!
       let (Tx, px) ← memArr x
       let off ← mkAppM ``HMul.hMul #[← storableSize α inst, k]
@@ -94,19 +140,19 @@ partial def memArr (e : Expr) : TacticM (Expr × Expr) := do
       let (Ti, pinit) ← memArr init
       let (body', h) ← withLocalDecl ni .default ti fun i => withLocalDecl na .default S fun t => do
         let (B, pB) ← memArr (body.beta #[i, t])
-        let body' ← mkLambdaFVars #[i] (← abstractBuf t B)
+        let body' ← mkLambdaFVars #[i] (← abstractMem t B)
         let le ← mkAppM ``LE.le #[lo, i]
         let lt ← mkAppM ``LT.lt #[i, hi]
         let h ← withLocalDecl `h₁ .default le fun h₁ => withLocalDecl `h₂ .default lt fun h₂ => do
           mkLambdaFVars #[i, t, h₁, h₂] (← mkEqSymm pB)
         return (body', h)
-      let bufTy ← inferType Ti
-      let g ← withLocalDecl `x .default S fun x => do mkLambdaFVars #[x] (← bufOf x)
-      -- range lo hi init.1 body' = (range lo hi init body).1
-      let pmap ← mkAppOptM ``Loop.range_map #[bufTy, S, g, lo, hi, init, body', body, h]
-      let T ← mkAppOptM ``Loop.range #[bufTy, lo, hi, Ti, body']
-      let pre ← mkCongrArg (← withLocalDecl `a .default bufTy fun a => do
-        mkLambdaFVars #[a] (← mkAppOptM ``Loop.range #[bufTy, lo, hi, a, body'])) pinit
+      let memS ← memTy S
+      let g ← withLocalDecl `x .default S fun x => do mkLambdaFVars #[x] (← memOf x)
+      -- range lo hi (memOf init) body' = memOf (range lo hi init body)
+      let pmap ← mkAppOptM ``Loop.range_map #[memS, S, g, lo, hi, init, body', body, h]
+      let T ← mkAppOptM ``Loop.range #[memS, lo, hi, Ti, body']
+      let pre ← mkCongrArg (← withLocalDecl `a .default memS fun a => do
+        mkLambdaFVars #[a] (← mkAppOptM ``Loop.range #[memS, lo, hi, a, body'])) pinit
       hint T (← mkEqTrans (← mkEqSymm pmap) pre)
     else
       throwError "fn_to_mem: cannot move to memory{indentExpr e}"
