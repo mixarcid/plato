@@ -39,3 +39,8 @@ lean_lib PlatoRuntime where
 @[default_target] lean_exe plato_lj_u where
   srcDir := "examples/bench"
   root := `LjU
+
+/-- Benchmark driver for `lj_F`, run by `scripts/bench.sh`. -/
+@[default_target] lean_exe plato_lj_f where
+  srcDir := "examples/bench"
+  root := `LjF

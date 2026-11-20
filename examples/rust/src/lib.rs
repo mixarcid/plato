@@ -36,6 +36,40 @@ pub fn lj_u(n: usize, sigma: &[f64], eps: &[f64], pos: &[f64]) -> f64 {
     u
 }
 
+/// Lennard-Jones forces, `-∇ lj_u`, into `out` (`x y z` per particle). Each pair `i < j` adds its
+/// force to atom `i`, kept in registers over the row, and subtracts it from atom `j`, with the
+/// float operations in the order of the rung 3 compilation.
+pub fn lj_f(n: usize, sigma: &[f64], eps: &[f64], pos: &[f64], out: &mut [f64]) {
+    let (sigma, eps, pos, out) = (&sigma[..n * n], &eps[..n * n], &pos[..3 * n], &mut out[..3 * n]);
+    out.fill(0.0);
+    for i in 0..n {
+        let (xi, yi, zi) = (pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
+        let (head, tail) = out.split_at_mut(3 * (i + 1));
+        let (mut fxi, mut fyi, mut fzi) = (head[3 * i], head[3 * i + 1], head[3 * i + 2]);
+        let row = n * i + i + 1..n * i + n;
+        let pairs = sigma[row.clone()].iter().zip(&eps[row]).zip(pos[3 * (i + 1)..].chunks_exact(3));
+        for (((&s, &e), p), o) in pairs.zip(tail.chunks_exact_mut(3)) {
+            let dx = xi - p[0];
+            let dy = yi - p[1];
+            let dz = zi - p[2];
+            let r2 = dx * dx + dy * dy + dz * dz;
+            let s2 = s * s / r2;
+            let s6 = s2 * s2 * s2;
+            let c = 24.0 * e * (2.0 * (s6 * s6) - s6) / r2;
+            let (fx, fy, fz) = (c * dx, c * dy, c * dz);
+            fxi += fx;
+            fyi += fy;
+            fzi += fz;
+            o[0] -= fx;
+            o[1] -= fy;
+            o[2] -= fz;
+        }
+        head[3 * i] = fxi;
+        head[3 * i + 1] = fyi;
+        head[3 * i + 2] = fzi;
+    }
+}
+
 /// Reads a file of little-endian f64 values.
 pub fn read_f64s(path: &str) -> Vec<f64> {
     let mut bytes = Vec::new();

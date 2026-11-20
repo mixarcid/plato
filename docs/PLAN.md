@@ -107,7 +107,7 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `grad_symbolic`: derivative and `HasDerivAt` proof of a closed-form `ℝ → ℝ` function
 - [x] `pair_force using c`
 - [x] Distinct particles as a `plato_restrict` precondition over the reals
-- [ ] Decidable float form of distinctness
+- [x] Decidable float form of distinctness, checked by the bench driver with `if h : … then`
 
 **Array results** ([SPEC](SPEC.md#array-results))
 - [x] `unflatten3`, `single_unflatten3`
@@ -118,10 +118,10 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `fn_to_mem` for written arrays and `PackedArray` loop states; `nat_to_u64` stores
 
 **Lowering**
-- [ ] `lower_store`; loops whose state is a buffer in memory
-- [ ] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`
+- [x] `lower_store`; loops whose state is a buffer in memory
+- [x] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`; runtime `callWrite`
 
 **Finish**
-- [ ] Rust baseline `lj_f` with the same operation order; results agree bit for bit
+- [x] Rust baseline `lj_f` with the same operation order; results agree bit for bit
 - [ ] Benchmark within 10% of Rust
 - [ ] `docs/TRACE_lj_F.md` from the real stages

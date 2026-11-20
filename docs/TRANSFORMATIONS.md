@@ -125,15 +125,15 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 
 ## Lowering to LLVM
 
-The translator from Base to LLVM, `plato_lower`. It runs twice: once to emit the function, once to build the proof. Each block is checked by the kernel running the LLVM semantics on symbolic registers. Each loop header carries, as `phi`s, every value its body or continuation reads, so no block reads a register from before the last header. One lemma per construct covers the rest: [`exec_loop`](../Plato/LLVM/Exec.lean) for loops and `eval_loadF64` for loads, whose bounds come from `discharge_bounds`.
+The translator from Base to LLVM, `plato_lower`. It runs twice: once to emit the function, once to build the proof. Each block is checked by the kernel running the LLVM semantics on symbolic registers. Each loop header carries, as `phi`s, every value its body or continuation reads, so no block reads a register from before the last header. One lemma per construct covers the rest: [`exec_loop`](../Plato/LLVM/Exec.lean) for loops, `eval_loadF64` for loads and `storeF64_of` for stores, whose bounds come from `discharge_bounds`. A function that returns a written buffer gets its initial value as the last memory block and returns `void`; the stage reads the result back from the final memory.
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
 | [`lower_op`](../Plato/LLVM/Lower.lean) | a float or `UInt64` operation becomes one LLVM instruction computed where its `let` binds it, a repeated term reuses its register, a constant is its bit pattern | exact | translator | 1 |
 | `lower_if` | a conditional becomes a branch and a merge point | exact | translator | 2 |
-| [`lower_loop`](../Plato/LLVM/Lower.lean) | a `Loop.rangeU64` in tail position becomes a header, body and exit; the header's `phi`s carry the counter, the state and every value the body or continuation reads | exact | translator | 2 |
+| [`lower_loop`](../Plato/LLVM/Lower.lean) | a `Loop.rangeU64` in tail position becomes a header, body and exit; the header's `phi`s carry the counter, the state and every value the body or continuation reads. A state that is the written buffer stays in memory: the memory at the header holds the state, and the invariant is that it keeps its size (`rangeU64_inv`, `size_store`) | exact | translator | 2, 3 |
 | [`lower_load`](../Plato/LLVM/Lower.lean) | `b.load F64 a` becomes `getelementptr` on `b`'s pointer argument and `load double`; `b` is a memory block of its own, and the address is proven inside it | exact | translator | 2 |
-| `lower_store` | a memory write becomes an address computation and a `store` | exact | translator | 3 |
+| [`lower_store`](../Plato/LLVM/Lower.lean) | `b.store a x` on the written buffer's current value becomes `getelementptr` and `store double`; the address is proven inside the buffer from its size | exact | translator | 3 |
 | `lower_call` | a call to another Base function becomes an LLVM `call` | exact | translator | 3 |
 | `lower_extern` | a POSIX-level operation on the `World` becomes a call to the external function | exact | translator | 4 |
 

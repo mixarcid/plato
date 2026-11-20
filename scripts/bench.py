@@ -41,7 +41,7 @@ def gen_lj_u(path, n=2000, seed=2):
 TARGETS = [
     ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 4000),
     ("`lj_U`", gen_lj_u, "lj_u", "plato_lj_u", 20),
-    ("forces", None, None, None, 0),
+    ("`lj_F`", gen_lj_u, "lj_f", "plato_lj_f", 20),
     ("trajectory", None, None, None, 0),
     ("fast CPU", None, None, None, 0),
     ("GPU", None, None, None, 0),
@@ -65,7 +65,7 @@ def main():
         row = {"target": label.strip("`"), "compiles": False, "approximations": None,
                "plato_ns": None, "rust_ns": None, "ratio": None, "agree": None}
         if gen:
-            inp = os.path.join(INPUTS, rust_bin + ".bin")
+            inp = os.path.join(INPUTS, gen.__name__ + ".bin")
             gen(inp)
             rb = os.path.join(RUST, rust_bin)
             pb = os.path.join(PLATO, plato_bin)
