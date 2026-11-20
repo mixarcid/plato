@@ -95,9 +95,9 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `fn_to_mem` reads each input from its own buffer; `Mem.pack` removed
 - [x] LLVM: memory `List ByteArray` in the state, pointers `(block, offset)`, `load` and `store` of `double`, `ret void`, `run` returning the final memory; `align 1` and `noalias` in the printer
 - [x] `exec_loop` with the memory a function of the loop state, and a state invariant
-- [ ] Loops bound by `let` with code after them; tuple states
+- [x] Loops bound by `let` with code after them; tuple states
 - [x] Runtime and entry point: a list of buffers
-- [ ] Written buffers owned and copied unless exclusive
+- [x] Written buffers owned and copied unless exclusive
 - [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
 
 **Differentiation over the reals** ([SPEC](SPEC.md#gradients))
@@ -116,9 +116,10 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] `PackedArray.set` with get-after-set lemmas; zero array reads `+0.0`
 - [x] Fold of flat states, with loop bounds in scope
 - [x] `fn_to_mem` for written arrays and `PackedArray` loop states; `nat_to_u64` stores
+- [x] `promote_slots`: atom `i`'s force in the inner loop's state; `fn_to_mem` and `nat_to_u64` for tuple states
 
 **Lowering**
-- [x] `lower_store`; loops whose state is a buffer in memory
+- [x] `lower_store`; loops whose state is a buffer in memory, or a tuple of scalars and the buffer
 - [x] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`; runtime `callWrite`
 
 **Finish**
