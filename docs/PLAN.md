@@ -100,6 +100,76 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [ ] Written buffers owned and copied unless exclusive
 - [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
 
+**Differentiation over the reals** ([SPEC](SPEC.md#gradients))
+- [x] Unflattening as an explicit read, `invFun_flatten`
+- [x] `neg_grad_pair_sum`: minus the gradient of a pair sum as a sum over pairs `i < j` of two-entry updates
+- [ ] `neg_grad_pair_sum` with a chosen coefficient `c`; `unflatten_flatten`
+- [ ] `grad_symbolic`: derivative and `HasDerivAt` proof of a closed-form `ℝ → ℝ` function
+- [ ] `pair_force using c`
+- [ ] Distinct particles as a `plato_restrict` precondition over the reals; decidable float form
+
+**Array results** ([SPEC](SPEC.md#array-results))
+- [ ] `single_unflatten3`, `sum_single`; the sum split at the `Finset` level
+- [ ] `plato_view`
+- [ ] Subtracting `accumulator_thread`, `loop_fuse`, `add_single`
+- [ ] `PackedArray.set` with get-after-set lemmas; zero array reads `+0.0`
+- [ ] Fold of tuple and flat states, with loop bounds in scope
+- [ ] `fn_to_mem` for written arrays and `PackedArray` loop states
+
+**Lowering**
+- [ ] `lower_store`; loops with code after them; tuple loop states
+- [ ] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`
+
+**Finish**
+- [x] Rust baseline `lj_pair_u`; results agree bit for bit on a set of test inputs
+- [x] Benchmark row in the README. Both functions are timed as non-inlined calls from the same Rust loop
+- [x] `docs/TRACE_lj_pair_U.md` generated from the real stages
+
+## Rung 2: `lj_U`
+
+Target: `lj_U σ ε pos` compiled to the function in [TRACE_lj_U.md](TRACE_lj_U.md), within 10% of the Rust baseline and agreeing with it bit for bit.
+
+**Loops**
+- [x] `Loop.range` over natural numbers and `Loop.rangeU64`, with their basic lemmas (unfolding one iteration, induction over the loop)
+- [x] `sum_to_loop`, `filtered_sum_to_bounds`
+- [x] `accumulator_thread`, `hoist_invariant`
+- [x] `real_to_float` works through loops: the rounding rule applied under a loop binder
+
+**Memory**
+- [x] Buffers: byte arrays with total little-endian reads of `F64` and `UInt64` through `Storable`
+- [x] `fn_to_mem` for vectors of 3D points and for matrices, each array read from its own buffer
+- [x] `nat_to_u64` for loop counters and address arithmetic
+- [x] `discharge_bounds`
+
+**Base and LLVM**
+- [x] Base extended with `Loop.rangeU64` and `ByteArray.load`
+- [x] LLVM data type and semantics extended with blocks, `br`, `phi`, `icmp`, integer `add` and `mul`, `getelementptr`, `load`, the memory, and the step budget
+- [x] `lower_loop`, `lower_load` (stores come with rung 3)
+
+**Lean boundary**
+- [x] `F64Array` backed by a `ByteArray`
+- [x] Buffers and scalars cross into native code
+
+**Finish**
+- [x] Rust baseline `lj_u`; results agree bit for bit
+- [x] Benchmark at the largest size that fits the time budget; within 10% of Rust
+- [x] [TRACE_lj_U.md](TRACE_lj_U.md) regenerated from the real stages
+
+## Rung 3: forces, `lj_F`
+
+Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient of `lj_U`, compiled to a loop over pairs `i < j` that adds each pair's force to atom `i` (in registers) and subtracts it from atom `j` (in the output buffer). Within 10% of the Rust baseline and agreeing with it bit for bit.
+
+**Memory model: one buffer per array** ([SPEC](SPEC.md#memory-model-and-data-layout))
+- [x] `Storable` with `F64` and `UInt64` instances; byte reads and writes on `ByteArray`; `read_write_same`, `read_write_disjoint`, `size_store`, `write_of_not_fit`
+- [x] `PackedArray α n`, `F64Array n := PackedArray F64 n`, `PackedArray.zero n`
+- [x] `fn_to_mem` reads each input from its own buffer; `Mem.pack` removed
+- [x] LLVM: memory `List ByteArray` in the state, pointers `(block, offset)`, `load` and `store` of `double`, `ret void`, `run` returning the final memory; `align 1` and `noalias` in the printer
+- [x] `exec_loop` with the memory a function of the loop state, and a state invariant
+- [ ] Loops bound by `let` with code after them; tuple states
+- [x] Runtime and entry point: a list of buffers
+- [ ] Written buffers owned and copied unless exclusive
+- [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
+
 **Differentiation over the reals**
 - [x] Unflattening as an explicit read, `invFun_flatten`
 - [ ] Distinct particles as a `plato_restrict` precondition over the reals
