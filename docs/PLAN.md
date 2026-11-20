@@ -27,7 +27,7 @@ This rung has no loops and no memory. Its purpose is to make every layer of the 
 - [x] Exact steps in both shapes, `ApproxStep`, and the chain that joins them
 - [x] Rules as relations: `Round64`, `Round32`
 - [x] Approval: a compilation lists its allowed rules; any other rule is an error
-- [ ] Trust report: rules used, counts, places, preconditions, axioms
+- [x] Trust report: rules used, counts, places, preconditions, axioms; `bench.py` reads the approximations from it
 
 **Compilation session**
 - [x] A way to run a sequence of transformations on a function from tactics, ending with a named compiled definition and its certificate

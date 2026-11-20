@@ -1,7 +1,7 @@
 """Benchmark suite: runs each ladder target in Rust and in Plato on the same inputs, checks the
 results agree bit for bit, writes bench/results/<run>.json and rewrites the README table."""
 
-import json, os, random, re, struct, subprocess, sys, time
+import json, os, random, re, struct, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INPUTS = os.path.join(ROOT, "bench", "inputs")
@@ -34,17 +34,18 @@ def gen_lj_u(path, n=2000, seed=2):
     eps = [r.uniform(0.5, 1.5) for _ in range(n * n)]
     write_f64s(path, [float(n)] + sig + eps + pos)
 
-# Each target: README label, input generator, Rust driver, Plato result driver, repetitions.
+# Each target: README label, input generator, Rust driver, Plato result driver, repetitions, and the
+# compiled Lean definition with its module, whose trust report gives the approximations.
 # The Plato result driver computes the results through the compiled Lean function and prints the
 # path of its JIT-compiled library; the Rust driver times both implementations with one loop
 # (`rust`, or `plato <lib>`).
 TARGETS = [
-    ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 4000),
-    ("`lj_U`", gen_lj_u, "lj_u", "plato_lj_u", 20),
-    ("`lj_F`", gen_lj_u, "lj_f", "plato_lj_f", 20),
-    ("trajectory", None, None, None, 0),
-    ("fast CPU", None, None, None, 0),
-    ("GPU", None, None, None, 0),
+    ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 4000, "lj_pair_U", "lj_pair_U_compiled"),
+    ("`lj_U`", gen_lj_u, "lj_u", "plato_lj_u", 20, "lj_U", "lj_U_compiled"),
+    ("`lj_F`", gen_lj_u, "lj_f", "plato_lj_f", 20, "lj_F", "lj_F_compiled"),
+    ("trajectory", None, None, None, 0, None, None),
+    ("fast CPU", None, None, None, 0, None, None),
+    ("GPU", None, None, None, 0, None, None),
 ]
 RUNS = 5  # timings are the minimum over this many runs, alternating implementations
 
@@ -54,14 +55,33 @@ def run(cmd):
     err = p.stderr.strip().splitlines()
     return p.stdout.split(), float(err[-1]) if err else None
 
+def approximations(targets):
+    """Runs `#plato_report` on each compiled definition; returns {definition: "Rule ×count, …"}."""
+    defs = [(m, d) for *_, m, d in targets if d]
+    src = "".join("import «%s»\n" % m for m, _ in defs) + "import Plato.Report\n"
+    src += "".join("#plato_report %s\n" % d for _, d in defs)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "report.lean")
+        open(path, "w").write(src)
+        out = subprocess.run(["lake", "env", "lean", path], cwd=ROOT, capture_output=True, text=True).stdout
+    reports = out.split("Approximations:")[1:]
+    if len(reports) != len(defs):
+        return {}
+    result = {}
+    for (_, d), r in zip(defs, reports):
+        uses = re.findall(r"^  (\S+), (\d+) use\(s\):", r, flags=re.M)
+        result[d] = ", ".join("%s ×%s" % u for u in uses) or "none"
+    return result
+
 def fmt_time(ns):
     return "%.1f ns" % ns if ns < 1e4 else "%.2f ms" % (ns / 1e6)
 
 def main():
     os.makedirs(INPUTS, exist_ok=True)
     subprocess.run(["cargo", "build", "--release", "-q"], cwd=os.path.join(ROOT, "examples", "rust"), check=True)
+    approx = approximations(TARGETS)
     rows = []
-    for label, gen, rust_bin, plato_bin, reps in TARGETS:
+    for label, gen, rust_bin, plato_bin, reps, _, compiled_def in TARGETS:
         row = {"target": label.strip("`"), "compiles": False, "approximations": None,
                "plato_ns": None, "rust_ns": None, "ratio": None, "agree": None}
         if gen:
@@ -83,7 +103,7 @@ def main():
             row["rust_ns"] = min(rust_ns)
             if compiled:
                 row["compiles"] = True
-                row["approximations"] = "Round64"
+                row["approximations"] = approx.get(compiled_def, "unknown")
                 row["plato_ns"] = min(plato_ns)
                 row["ratio"] = row["plato_ns"] / row["rust_ns"]
                 row["agree"] = out_p == out_r and out_n == out_r

@@ -9,7 +9,29 @@ open Plato
 example : lj_pair_U_compiled.cert.uses.length = 16 := by decide
 example : lj_pair_U_compiled.cert.UsesOnly ["Round64"] := by decide
 
-#guard_msgs (drop info) in
+/--
+info: Approximations:
+  Round64, 16 use(s):
+    Flt.toReal x1 - Flt.toReal x2
+    Flt.toReal y1 - Flt.toReal y2
+    Flt.toReal z1 - Flt.toReal z2
+    Flt.toReal σ * Flt.toReal σ
+    t4 * t4
+    t3 * t3
+    Flt.rnd 11 52 (t4 * t4) + Flt.rnd 11 52 (t3 * t3)
+    t2 * t2
+    Flt.rnd 11 52 (Flt.rnd 11 52 (t4 * t4) + Flt.rnd 11 52 (t3 * t3)) + Flt.rnd 11 52 (t2 * t2)
+    Flt.rnd 11 52 (Flt.toReal σ * Flt.toReal σ) / Flt.rnd 11 52 (Flt.rnd 11 52 (Flt.rnd 11 52 (t4 * t4) + Flt.rnd 11 52 (t3 * t3)) + Flt.rnd 11 52 (t2 * t2))
+    t1 * t1
+    Flt.rnd 11 52 (t1 * t1) * t1
+    4 * Flt.toReal ε
+    t0 * t0
+    Flt.rnd 11 52 (t0 * t0) - t0
+    Flt.rnd 11 52 (4 * Flt.toReal ε) * Flt.rnd 11 52 (Flt.rnd 11 52 (t0 * t0) - t0)
+Preconditions: none.
+Axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
 #plato_report lj_pair_U_compiled
 
 example : lj_pair_U.s9.llvm.blocks.length = 1 := rfl
