@@ -135,6 +135,16 @@ theorem rangeU64_succ {lo hi : UInt64} (h : lo < hi) (init : S) (body : UInt64 �
   rw [range_succ h', UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt hlt]
   rw [show lo.toNat.toUInt64 = lo from UInt64.ofNat_toNat]
 
+/-- A property kept by every iteration holds of the `UInt64` loop's result. -/
+theorem rangeU64_inv (P : S → Prop) {lo hi : UInt64} {init : S} {body : UInt64 → S → S}
+    (h0 : P init) (h : ∀ i s, P s → P (body i s)) : P (rangeU64 lo hi init body) := by
+  have key : ∀ n i s, P s → P (go (fun i s => body i.toUInt64 s) n i s) := by
+    intro n
+    induction n with
+    | zero => intro _ _ hs; exact hs
+    | succ n ih => intro i s hs; exact ih _ _ (h _ _ hs)
+  exact key _ _ _ h0
+
 /-- A loop over natural numbers below `2^64` is the `UInt64` loop on the converted bounds, with the
 body reading its counter back as a natural number. -/
 theorem range_eq_rangeU64 {lo hi : ℕ} (hlo : lo ≤ hi) (h : hi < 2 ^ 64) (init : S)

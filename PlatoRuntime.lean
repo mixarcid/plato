@@ -15,11 +15,18 @@ namespace Plato.Runtime
 
 /-- Calls an entry point `void entry(const i64 *args, i64 *ret, uint8_t **bufs)` on the bits in
 `args` and the bytes of each buffer in `bufs`, and returns the result's bits. The compiled code
-only reads the buffers. Aborts if the entry point is 0, which means loading failed. -/
+only reads these buffers. Aborts if the entry point is 0, which means loading failed. -/
 @[extern "plato_rt_call"] opaque call (entry : UInt64) (args : @& FloatArray) (bufs : @& Array ByteArray) : UInt64
 
+/-- Calls an entry point like `call`, with `out` as the last buffer, which the compiled code
+writes, and returns the written buffer. `out` is copied first unless Lean holds the only reference
+to it. -/
+@[extern "plato_rt_call_write"]
+opaque callWrite (entry : UInt64) (args : @& FloatArray) (bufs : @& Array ByteArray) (out : ByteArray) :
+  ByteArray
+
 /-- Version of the runtime and its calling convention; part of the cache key. -/
-def version : String := "plato-runtime-3"
+def version : String := "plato-runtime-4"
 
 /-- Clang flags: no fast-math, no floating-point contraction, so the code computes the float
 model's operations. SLP vectorization is off because on scalar code it adds shuffles that the

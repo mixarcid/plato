@@ -41,7 +41,7 @@ elab "discharge_bounds" : tactic => do
     let ty ← zetaReduce (← instantiateMVars (← g.getType))
     g.replaceTargetDefEq ty
   replaceMainGoal [g]
-  evalTactic (← `(tactic| try simp only [PackedArray.size_val, size_f64, size_u64] at *))
+  evalTactic (← `(tactic| try simp only [PackedArray.size_val, ByteArray.size_zeros, size_f64, size_u64] at *))
   withMainContext do
     let lctx ← getLCtx
     -- The products in the goal and in the hypotheses, where `let` equations put them.

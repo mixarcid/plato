@@ -61,4 +61,28 @@ plato_stage lj_F.s17 := lj_F.s16 by fn_to_mem
 
 plato_stage lj_F.s18 := lj_F.s17 by nat_to_u64
 
-#print axioms lj_F.s18.cert
+plato_lower lj_F.s19 := lj_F.s18 as "lj_F"
+
+/-- `lj_F`, compiled: equal to `lj_F.s19`, and runs JIT-compiled native code. -/
+plato_native lj_F_compiled := lj_F.s19
+
+#print axioms lj_F_compiled.cert
+
+/-- The little-endian bytes of Float64 values, for the test below. -/
+def lj_F.bytesOf (xs : List Float) : ByteArray :=
+  xs.foldl (init := .empty) fun b x =>
+    (List.range 8).foldl (init := b) fun b k => b.push (x.toBits >>> (8 * k).toUInt64).toUInt8
+
+/-- Two atoms with `σ = ε = 1`: the forces on them, `x y z` per atom. -/
+def lj_F.test : Option (List Float) := do
+  let σ ← PackedArray.ofBytes? (2 * 2) (lj_F.bytesOf [1, 1, 1, 1])
+  let ε ← PackedArray.ofBytes? (2 * 2) (lj_F.bytesOf [1, 1, 1, 1])
+  let pos ← PackedArray.ofBytes? (3 * 2) (lj_F.bytesOf [0, 0, 0, 1.1, 0.2, -0.3])
+  if hd : _ then
+    let out := lj_F_compiled 2 (by norm_num) σ ε pos hd
+    return (List.range 6).map fun k => Float.ofBits (out.get k).toUInt64
+  else none
+
+/-- info: some [1.381999, 0.251272, -0.376909, -1.381999, -0.251272, 0.376909] -/
+#guard_msgs in
+#eval lj_F.test

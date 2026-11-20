@@ -53,3 +53,23 @@ LEAN_EXPORT uint64_t plato_rt_call(uint64_t entry, b_lean_obj_arg args, b_lean_o
       (const int64_t *)lean_float_array_cptr(args), &r, ptrs);
   return (uint64_t)r;
 }
+
+/* Calls the entry point like `plato_rt_call`, with the owned buffer `out` as the last buffer, which
+   the compiled code writes. `out` is copied first unless Lean holds the only reference to it, as
+   Lean does before writing to a `ByteArray`. Returns the written buffer. */
+LEAN_EXPORT lean_obj_res plato_rt_call_write(uint64_t entry, b_lean_obj_arg args, b_lean_obj_arg bufs,
+                                             lean_obj_arg out) {
+  if (entry == 0) {
+    fprintf(stderr, "plato: calling a compiled function that failed to load\n");
+    abort();
+  }
+  if (!lean_is_exclusive(out)) out = lean_copy_sarray(out, lean_sarray_capacity(out));
+  size_t n = lean_array_size(bufs);
+  uint8_t *ptrs[n + 1];
+  for (size_t k = 0; k < n; k++) ptrs[k] = lean_sarray_cptr(lean_array_get_core(bufs, k));
+  ptrs[n] = lean_sarray_cptr(out);
+  int64_t r;
+  ((void (*)(const int64_t *, int64_t *, uint8_t **))(uintptr_t)entry)(
+      (const int64_t *)lean_float_array_cptr(args), &r, ptrs);
+  return out;
+}
