@@ -98,7 +98,7 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] Loops bound by `let` with code after them; tuple states
 - [x] Runtime and entry point: a list of buffers
 - [x] Written buffers owned and copied unless exclusive
-- [ ] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
+- [x] Rungs 1 and 2 recompiled on the new model, benchmarks unchanged
 
 **Differentiation over the reals** ([SPEC](SPEC.md#gradients))
 - [x] Unflattening as an explicit read, `invFun_flatten`
