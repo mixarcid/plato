@@ -23,4 +23,33 @@ plato_stage lj_F.s4 := lj_F.s3 by
 
 plato_stage lj_F.s5 := lj_F.s4 by simp only [unflatten_flatten]
 
-#print axioms lj_F.s5.cert
+plato_restrict lj_F.s6 := lj_F.s5 via fun (N : ℕ) (_h : 16 * (N * N) + 24 * N < 2 ^ 64)
+    (σ ε : F64Array (N * N)) (pos : F64Array (3 * N))
+    (hd : ∀ i j : Fin N, i < j → ¬ ((pos.get (3 * ↑i)).toReal = (pos.get (3 * ↑j)).toReal ∧
+      (pos.get (3 * ↑i + 1)).toReal = (pos.get (3 * ↑j + 1)).toReal ∧
+      (pos.get (3 * ↑i + 2)).toReal = (pos.get (3 * ↑j + 2)).toReal)) =>
+  lj_F.s5 N (fun i j => (σ.get (N * ↑i + ↑j)).toReal) (fun i j => (ε.get (N * ↑i + ↑j)).toReal)
+    (fun i => pt3 (pos.get (3 * ↑i)).toReal (pos.get (3 * ↑i + 1)).toReal
+      (pos.get (3 * ↑i + 2)).toReal)
+    (by intro i j hij; exact pt3_ne (hd i j hij))
+
+plato_stage lj_F.s7 := lj_F.s6 by
+  simp only [single_unflatten3, PiLp.smul_apply, PiLp.sub_apply, smul_eq_mul, pt3,
+    WithLp.ofLp_toLp, Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val_two,
+    Matrix.head_cons, Matrix.tail_cons, ← map_sub, ← map_sum, norm_sq_expand]
+
+plato_stage lj_F.s8 := lj_F.s7 by simp only [powToMul]
+
+plato_view lj_F.s9 := lj_F.s8 as fun N _ _ _ _ _ F => unflatten3 N F
+
+plato_stage lj_F.s10 := lj_F.s9 by simp only [sumToLoop]
+
+plato_stage lj_F.s11 := lj_F.s10 by simp only [Loop.accumulator_thread]
+
+plato_stage lj_F.s12 := lj_F.s11 by enter [4, i, acc, 4, j, acc]; let_intro
+
+plato_stage lj_F.s13 := lj_F.s12 by hoist_invariant
+
+plato_stage lj_F.s14 := lj_F.s13 by add_single
+
+#print axioms lj_F.s14.cert

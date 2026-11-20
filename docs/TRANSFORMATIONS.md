@@ -82,7 +82,7 @@ Which integrator results depends only on which variants of `deriv_as_limit` and 
 | [`sum_to_loop`](../Plato/Loop.lean) | a finite sum over `Fin N` becomes a loop from 0 to `N` with an accumulator | exact | lemma | 2 |
 | [`filtered_sum_to_bounds`](../Plato/Loop.lean) | a sum over `j` with `i < j` becomes a loop from `i + 1` to `N`, with no test in the body | exact | lemma | 2 |
 | [`accumulator_thread`](../Plato/Loop.lean) | an inner loop that sums from 0 and is then added to an outer accumulator instead starts from the outer accumulator | exact (over ℝ) | lemma | 2 |
-| `loop_fusion` | two loops over the same range become one | exact, given the second does not read what the first writes at later indices | lemma | 3 |
+| [`add_single`, `sub_single`](../Plato/Points.lean) | `acc + Pi.single k x` becomes `Function.update acc k (acc k + x)`, and likewise for `-`; the conv tactic `add_single` first reassociates additions of functions to the left, then binds each intermediate state with a `let` | exact | conv tactic | 3 |
 | `filter_superset` | a sum over the elements of a set that pass a test becomes a sum over any smaller candidate set that still contains all passing elements | exact, given the containment proof | lemma | 5 |
 | `sum_split_accumulators` | one accumulator becomes several that are combined at the end, which lets the sum use vector instructions | exact (over ℝ) | lemma | optional |
 
@@ -115,6 +115,8 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
 | [`vec_to_scalars`](../examples/lj_pair_U.lean) | a small fixed-size vector argument, such as a point in ℝ^3, becomes separate scalar arguments: a restriction whose encoding builds the vector `!₂[x, y, z]`, then `simp` reads off its components | exact | lemma | 1 |
+| [`single_unflatten3`](../Plato/Points.lean) | `Pi.single i v` on points becomes `unflatten3` of three `Pi.single` updates of a flat function at `3i`, `3i+1`, `3i+2`; `unflatten3` is additive, so `map_sum` and `map_sub` move it out of sums | exact | lemma | 3 |
+| [`plato_view`](../Plato/Session.lean) | `fun xs => V xs e` becomes `fun xs => e`, with `V` joining the stage's view, for example `unflatten3` taken off a function returning points | exact, by `rfl` | command | 3 |
 | [`fn_to_mem`](../Plato/ToMem.lean) | each read `x.get k` of a `PackedArray` input becomes `x.1.read α (s * k)`, a read of the array's own buffer, with the element size `s` as a literal; equal by definition, so the kernel checks it by unfolding | exact | driver | 2 |
 | `build_to_mem` | an output array defined by a function of the index becomes a loop of writes into a region of the buffer | exact, given the region is disjoint from what is still read | driver | 3 |
 | `update_in_place` | an array that is replaced by a new version of itself, with the old version not used again, is updated in the same region | exact, given the old version is dead | lemma | 4 |

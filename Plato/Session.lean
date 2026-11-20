@@ -114,6 +114,11 @@ syntax (name := platoStage) (docComment)? "plato_stage " ident " := " ident " by
 on encoded inputs. The certificate is carried through `fun f => G[PREV := f]` by `Cert.map`. -/
 syntax (name := platoRestrict) (docComment)? "plato_restrict " ident " := " ident " via " term : command
 
+/-- `plato_view NAME := PREV as V` takes a view off the result. `V` is a lambda over `PREV`'s
+leading arguments and a value, and `PREV`'s body must be `V xs e` up to eta; `NAME` is `fun xs => e`, and
+`V` joins the view. Exact; the certificate is `PREV`'s, by `rfl`. -/
+syntax (name := platoView) (docComment)? "plato_view " ident " := " ident " as " term : command
+
 @[command_elab platoStart]
 def elabPlatoStart : CommandElab := fun stx => do
   let name := stx[2].getId
@@ -176,5 +181,34 @@ def elabPlatoRestrict : CommandElab := fun stx => do
       (← mkEq reach (mkConst name))]
     let cert ← mkAppM ``Cert.trans #[mapped, step]
     addStageDef (name ++ `cert) certTy (← mkExpectedTypeHint cert certTy)
+
+@[command_elab platoView]
+def elabPlatoView : CommandElab := fun stx => do
+  let name := stx[2].getId
+  let prev := stx[4].getId
+  liftTermElabM do
+    let info ← getConstInfoDefn prev
+    let V ← Term.elabTerm stx[6] none
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let V ← instantiateMVars V
+    -- The number of `PREV`'s arguments that `V` takes before the value: its lambdas but one.
+    let arity ← lambdaTelescope V fun xs _ => pure (xs.size - 1)
+    let val ← lambdaBoundedTelescope info.value arity fun xs b => do
+      unless xs.size == arity do throwError "plato_view: {prev} has fewer than {arity} arguments"
+      let e ← mkFreshExprMVar (← whnf (← inferType (mkAppN V xs))).bindingDomain!
+      unless ← isDefEq (mkAppN V (xs.push e)).headBeta b do
+        throwError "plato_view: the body of {prev} is not of the form V xs e:{indentExpr b}"
+      mkLambdaFVars xs (← instantiateMVars e)
+    let ty ← inferType val
+    addStageDef name ty val
+    addStageDoc name stx[0]
+    let prevView := mkConst (prev ++ `view)
+    let view ← withLocalDecl `g .default ty fun g => do
+      let inner ← forallBoundedTelescope ty arity fun xs _ => do
+        mkLambdaFVars xs (mkApp (mkAppN V xs) (mkAppN g xs)).headBeta
+      mkLambdaFVars #[g] (mkApp prevView inner)
+    addStageDef (name ++ `view) (← mkArrow ty (← inferType prevView).bindingBody!) view
+    let certTy ← mkAppM ``Cert #[← certStart prev, mkApp (mkConst (name ++ `view)) (mkConst name)]
+    addStageDef (name ++ `cert) certTy (← mkExpectedTypeHint (mkConst (prev ++ `cert)) certTy)
 
 end Plato

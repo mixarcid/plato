@@ -6,6 +6,7 @@ import Plato.Buffer
 import Plato.Gradient
 import Plato.Deriv
 import Plato.PairForce
+import Plato.Points
 import Plato.Bounds
 import Plato.ToMem
 import Plato.ToU64
