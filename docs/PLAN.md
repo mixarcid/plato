@@ -110,15 +110,15 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [ ] Decidable float form of distinctness
 
 **Array results** ([SPEC](SPEC.md#array-results))
-- [ ] `single_unflatten3`, `sum_single`; the sum split at the `Finset` level
+- [ ] `unflatten3`, `single_unflatten3`
 - [ ] `plato_view`
-- [ ] Subtracting `accumulator_thread`, `loop_fuse`, `add_single`
+- [ ] `add_single`, `sub_single`
 - [ ] `PackedArray.set` with get-after-set lemmas; zero array reads `+0.0`
-- [ ] Fold of tuple and flat states, with loop bounds in scope
+- [ ] Fold of flat states, with loop bounds in scope
 - [ ] `fn_to_mem` for written arrays and `PackedArray` loop states
 
 **Lowering**
-- [ ] `lower_store`; loops with code after them; tuple loop states
+- [ ] `lower_store`; loops whose state is a buffer in memory
 - [ ] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`
 
 **Finish**
