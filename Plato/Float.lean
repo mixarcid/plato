@@ -209,6 +209,98 @@ theorem toReal_eq_nat {x : Flt e m} {M n k : ℕ} {E : ℤ} (h : x.decode = some
     zpow_neg, zpow_natCast]
   field_simp
 
+/-- The sign of a zero pattern is its sign bit. -/
+theorem sign_zero (s : Bool) : (zero s : Flt e m).sign = s := by
+  cases s <;> simp [zero, sign, BitVec.getLsbD_twoPow]
+
+/-- The zero patterns are finite, given an exponent field. -/
+theorem isFinite_zero (he : 0 < e) (s : Bool) : (zero s : Flt e m).IsFinite := by
+  have hex : (zero s : Flt e m).expo = 0 := by
+    cases s
+    · simp [zero, expo]
+    · simp only [zero, expo, ite_true]
+      rw [BitVec.extractLsb'_toNat, BitVec.toNat_twoPow, two_pow_mod, Nat.shiftRight_eq_div_pow,
+        pow_add, Nat.mul_div_cancel _ (Nat.two_pow_pos m), Nat.mod_self]
+  unfold IsFinite
+  rw [hex]
+  have := Nat.one_lt_two_pow (n := e) (by omega)
+  omega
+
+/-- A non-finite pattern reads as 0. -/
+theorem toReal_of_not_finite {x : Flt e m} (h : ¬ x.IsFinite) : x.toReal = 0 := by
+  simp only [IsFinite, not_not] at h
+  simp [toReal, decode, h]
+
+/-- Rounding 0 gives 0, given an exponent field. -/
+theorem rnd_zero (he : 0 < e) : rnd e m 0 = 0 := by
+  have := rnd_toReal (zero false : Flt e m) (isFinite_zero he false)
+  rwa [toReal_zero] at this
+
+/-- `ofReal r` is a finite pattern of least `roundKey r`. -/
+theorem ofReal_min {r : ℝ} (hne : (finites : Finset (Flt e m)).Nonempty) :
+    ∀ y ∈ (finites : Finset (Flt e m)), roundKey r (ofReal r : Flt e m) ≤ roundKey r y := by
+  have hc := Classical.choose_spec (Finset.exists_min_image finites (roundKey r) hne)
+  simp only [ofReal, hne, dite_true]
+  exact hc.2
+
+/-- A real that rounds to zero rounds to +0: `ofReal` prefers a positive sign. -/
+theorem sign_ofReal_of_zero (he : 0 < e) {r : ℝ} (h : (ofReal r : Flt e m).toReal = 0) :
+    (ofReal r : Flt e m).sign = false := by
+  have hz : zero false ∈ (finites : Finset (Flt e m)) :=
+    Finset.mem_filter.2 ⟨Finset.mem_univ _, isFinite_zero he false⟩
+  have hk := ofReal_min (r := r) ⟨_, hz⟩ _ hz
+  have hm0 : (zero false : Flt e m).mant = 0 := by simp [zero, mant]
+  cases hs : (ofReal r : Flt e m).sign
+  · rfl
+  · exfalso
+    simp only [roundKey, h, toReal_zero, hm0, sign_zero, hs, Nat.zero_mod,
+      Prod.Lex.toLex_le_toLex] at hk
+    rcases hk with h1 | ⟨-, h2 | ⟨-, h3⟩⟩
+    · exact lt_irrefl _ h1
+    · revert h2; cases decide ((ofReal r : Flt e m).mant % 2 = 1) <;> decide
+    · exact absurd h3 (by decide)
+
+/-- A float whose value rounds to 0 has value 0. -/
+theorem toReal_eq_zero_of_rnd {a : Flt e m} (h : rnd e m a.toReal = 0) : a.toReal = 0 := by
+  by_cases hf : a.IsFinite
+  · rwa [rnd_toReal a hf] at h
+  · exact toReal_of_not_finite hf
+
+/-- `fused_update`: `u + d * ofReal (a - u)`, with the difference rounded without IEEE's sign rule,
+is `u + d * (a - u)`, as patterns. This lets a difference of an opaque real `a` and a float fold
+after `a` becomes a float. Exact. -/
+theorem add_mul_ofReal_sub (he : 0 < e) (u d a : Flt e m) :
+    u + d * ofReal (a.toReal - u.toReal) = u + d * (a - u) := by
+  set r := a.toReal - u.toReal with hr
+  have hsub : a - u = signZero r (a.sign && !u.sign) (ofReal r) := rfl
+  by_cases hz : (ofReal r : Flt e m).toReal = 0
+  · have h0 : (ofReal 0 : Flt e m).toReal = 0 := rnd_zero he
+    have hmul : ∀ w : Flt e m, w.toReal = 0 → d * w = zero (d.sign ^^ w.sign) := by
+      intro w hw
+      show signZero _ _ _ = _
+      simp [signZero, hw, h0]
+    have hadd : ∀ t : Bool, u + zero t =
+        signZero u.toReal (u.sign && t) (ofReal u.toReal) := by
+      intro t
+      show signZero _ _ _ = _
+      simp [toReal_zero, sign_zero]
+    rw [hsub]
+    simp only [signZero, hz, ite_true]
+    rw [hmul _ hz, hmul _ (toReal_zero _), sign_zero, sign_ofReal_of_zero he hz, hadd, hadd]
+    unfold signZero
+    by_cases hu : u.toReal = 0
+    · cases hus : u.sign
+      · simp
+      · have ha : a.toReal = 0 := by
+          apply toReal_eq_zero_of_rnd
+          have : r = a.toReal := by rw [hr, hu, sub_zero]
+          rw [← this]; exact hz
+        have : r = 0 := by rw [hr, hu, ha, sub_zero]
+        simp [this]
+    · simp [hu]
+  · rw [hsub]
+    simp [signZero, hz]
+
 end Flt
 
 /-- An `F64` from its bits as a `UInt64`, the form used by memory and by Lean's `Float.toBits`. -/

@@ -28,3 +28,8 @@ example : (-(F64.ofUInt64 1)).toUInt64 = 0x8000000000000001 := by decide
 /-- info: 4.000000 -/
 #guard_msgs in
 #eval F64.ofFloat 4.0
+
+/-- The fused update holds for Float64 patterns. -/
+example (u d a : F64) : u + d * Flt.ofReal (a.toReal - u.toReal) = u + d * (a - u) :=
+  Flt.add_mul_ofReal_sub (by norm_num) u d a
+
