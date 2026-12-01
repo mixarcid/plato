@@ -1,0 +1,56 @@
+[
+  {
+    "target": "lj_pair_U",
+    "compiles": true,
+    "approximations": "Round64 \u00d716",
+    "plato_ns": 2.4520270385742187,
+    "rust_ns": 2.293440856933594,
+    "ratio": 1.0691477092863253,
+    "agree": true
+  },
+  {
+    "target": "lj_U",
+    "compiles": true,
+    "approximations": "Round64 \u00d717",
+    "plato_ns": 2605235.55,
+    "rust_ns": 2625091.7,
+    "ratio": 0.9924360166161051,
+    "agree": true
+  },
+  {
+    "target": "lj_F",
+    "compiles": true,
+    "approximations": "Round64 \u00d727",
+    "plato_ns": 4823284.55,
+    "rust_ns": 4737774.65,
+    "ratio": 1.0180485367745382,
+    "agree": true
+  },
+  {
+    "target": "trajectory",
+    "compiles": false,
+    "approximations": null,
+    "plato_ns": null,
+    "rust_ns": null,
+    "ratio": null,
+    "agree": null
+  },
+  {
+    "target": "fast CPU",
+    "compiles": false,
+    "approximations": null,
+    "plato_ns": null,
+    "rust_ns": null,
+    "ratio": null,
+    "agree": null
+  },
+  {
+    "target": "GPU",
+    "compiles": false,
+    "approximations": null,
+    "plato_ns": null,
+    "rust_ns": null,
+    "ratio": null,
+    "agree": null
+  }
+]
