@@ -70,6 +70,19 @@ pub fn lj_f(n: usize, sigma: &[f64], eps: &[f64], pos: &[f64], out: &mut [f64]) 
     }
 }
 
+/// `steps` symplectic Euler steps of damped motion under the Lennard-Jones forces, in place:
+/// `u ← u + dt·(f(x) - u)`, then `x ← x + dt·u`. `force` is scratch space of `3n` values.
+pub fn trajectory(n: usize, steps: usize, dt: f64, sigma: &[f64], eps: &[f64], pos: &mut [f64],
+                  vel: &mut [f64], force: &mut [f64]) {
+    for _ in 0..steps {
+        lj_f(n, sigma, eps, pos, force);
+        for ((x, u), f) in pos[..3 * n].iter_mut().zip(&mut vel[..3 * n]).zip(&force[..3 * n]) {
+            *u = *u + dt * (*f - *u);
+            *x = *x + dt * *u;
+        }
+    }
+}
+
 /// Reads a file of little-endian f64 values.
 pub fn read_f64s(path: &str) -> Vec<f64> {
     let mut bytes = Vec::new();
