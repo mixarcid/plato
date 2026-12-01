@@ -13,5 +13,6 @@ import PlatoTests.ToMem
 import PlatoTests.ToU64
 import PlatoTests.Promote
 import PlatoTests.Report
+import PlatoTests.TimeStep
 
 /-! Plato tests: modules that must elaborate. This root module imports them all. -/

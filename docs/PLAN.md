@@ -134,11 +134,12 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 **From the ODE to a loop, over the reals**
 - [x] `NewtonForward` with `HasDerivAt` and no smoothness; `newton_forward_flat` as `Classical.epsilon`
 - [ ] Restrictions: float arrays, `dt : F64` with `0 < dt.toReal`, time `n * dt.toReal`
-- [ ] `Limit` on the operator `HasLim0`; scope tuples holding proofs; a directive applying it inside the predicate
-- [ ] `slope_limit`
+- [x] `HasLim0`, the rule `Limit` on it, `slope_limit`
+- [ ] Scope tuples holding proofs; a directive applying `slope_limit` and `Limit` inside the predicate
 - [ ] `grid_solution` on the post-Limit predicate, with existence
 - [x] `iterate_to_loop`
-- [ ] `iterate_guard` and the guard view
+- [x] `iterate_guard`
+- [ ] The guard view, removing the fallback
 
 **Floats and forces**
 - [ ] Vector update to an elementwise loop over flat states

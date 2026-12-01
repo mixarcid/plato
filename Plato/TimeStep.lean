@@ -1,9 +1,11 @@
 import Plato.Loop
+import Plato.Certificate
 
 /-!
 Time stepping: a spec-only trajectory, `Classical.epsilon` of a predicate of step equations, read
 on the time grid `n * dt`, is an iterated step function, and an iterated step is a loop. See "Time
-stepping" in `docs/SPEC.md`.
+stepping" in `docs/SPEC.md`. Also the limit operator `HasLim0`, the approximation rule `Limit` on it,
+and `iterate_guard`, which stops an iteration where a condition fails.
 -/
 
 namespace Plato
@@ -45,5 +47,48 @@ theorem iterate_to_loop (step : S → S) (n : ℕ) (s : S) :
   induction n with
   | zero => simp [Loop.range_of_le]
   | succ n ih => rw [Function.iterate_succ_apply', ih, Loop.range_succ_hi (Nat.zero_le n)]
+
+open Filter Topology in
+/-- `E h` tends to `L` as `h` tends to 0, `h ≠ 0`. Derivatives are stated with it so that the
+`Limit` rule can name the operator. -/
+def HasLim0 {n : ℕ} (E : ℝ → EuclideanSpace ℝ (Fin n)) (L : EuclideanSpace ℝ (Fin n)) : Prop :=
+  Tendsto E (𝓝[≠] 0) (𝓝 L)
+
+/-- `slope_limit`: `HasDerivAt f L t` is `HasLim0 (fun h => h⁻¹ • (f (t + h) - f t)) L`. Exact. -/
+theorem slope_limit {n : ℕ} (f : ℝ → EuclideanSpace ℝ (Fin n)) (L : EuclideanSpace ℝ (Fin n))
+    (t : ℝ) : HasDerivAt f L t ↔ HasLim0 (fun h => h⁻¹ • (f (t + h) - f t)) L :=
+  hasDerivAt_iff_tendsto_slope_zero
+
+/-- The approximation `Limit`: a limit as `h → 0` is replaced by the value at `h` or at `-h`, for
+some `h > 0`. The rule relates the operators, not propositions: any two propositions are related
+by some convergence statement and its value at a point. -/
+def Limit : Rule where
+  name := "Limit"
+  α := (n : ℕ) → (ℝ → EuclideanSpace ℝ (Fin n)) → EuclideanSpace ℝ (Fin n) → Prop
+  rel A B := A = @HasLim0 ∧ ∃ h > 0, B = (fun _ E L => E h = L) ∨ B = (fun _ E L => E (-h) = L)
+
+/-- The guarded iteration in `iterate_guard`: if the flag is set, the state is `f^[n] s`. -/
+theorem guard_loop_spec (P : S → Prop) [DecidablePred P] (f : S → S) (s : S) (n : ℕ)
+    (h : (Loop.range 0 n (true, s) fun _ q => if P q.2 then (q.1, f q.2) else (false, q.2)).1) :
+    (Loop.range 0 n (true, s) fun _ q => if P q.2 then (q.1, f q.2) else (false, q.2)).2 =
+      f^[n] s := by
+  induction n with
+  | zero => simp [Loop.range_of_le]
+  | succ n ih =>
+    rw [Loop.range_succ_hi (Nat.zero_le n)] at h ⊢
+    split_ifs at h ⊢ with hp
+    rw [Function.iterate_succ_apply', ih h]
+
+/-- `iterate_guard`: `f^[n] s` is a loop over `(ok, s)` that applies `f` while `P` holds of the
+state and clears `ok` otherwise, returning its state if `ok` stays set and `f^[n] s` if not. A
+view then removes the fallback, and `P` is in scope where `f` is applied. Exact. -/
+theorem iterate_guard (P : S → Prop) [DecidablePred P] (f : S → S) (n : ℕ) (s : S) :
+    f^[n] s =
+      let r := Loop.range 0 n (true, s) (fun _ q => if P q.2 then (q.1, f q.2) else (false, q.2))
+      if r.1 then r.2 else f^[n] s := by
+  dsimp only
+  split_ifs with h
+  · exact (guard_loop_spec P f s n h).symm
+  · rfl
 
 end Plato
