@@ -65,11 +65,11 @@ The differentiability condition is an [open question](SPEC.md#open-questions): L
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `slope_limit` | inside a predicate, `HasDerivAt f L t` becomes "`(f (t + h) - f t) / h` tends to `L` as `h → 0`" (`hasDerivAt_iff_tendsto_slope`) | exact | lemma | 4a |
-| `Limit dt` | "`E h` tends to `L` as `h → 0`" becomes `E dt = L` (forward) or `E (-dt) = L` (backward), lifted pointwise over the variables in scope | approximation | rule | 4a |
-| `grid_solution` | for `0 < dt`, `Classical.epsilon` of a predicate of step equations `s (t + dt) = step (s t)` for `t ≥ 0`, with `s 0 = s₀`, read at `n * dt`, is `step^[n] s₀`; a solution exists, built from `s₀` on `[0, dt)` | exact, given `0 < dt` | lemma | 4a |
-| `solve_recurrence` | rearranges the step equations into that form: the backward position equation is shifted by `dt` and uses the new velocity | exact | lemma | 4a |
-| `iterate_to_loop` | `step^[n] s` becomes `Loop.range 0 n s (fun _ => step)` | exact | lemma | 4a |
+| `slope_limit` | inside a predicate, `HasDerivAt f L t` becomes `HasLim0 (fun h => h⁻¹ • (f (t + h) - f t)) L` (`hasDerivAt_iff_tendsto_slope_zero`) | exact | lemma | 4a |
+| `Limit dt` | `HasLim0 E L` becomes `E dt = L` (forward) or `E (-dt) = L` (backward), for `0 < dt` in scope, lifted pointwise over the variables in scope; the rule relates the operators, so it says exactly this | approximation | rule | 4a |
+| `grid_solution` | `Classical.epsilon` of the predicate `Limit dt` leaves (start at `(p, v)`, forward velocity and backward position equations for `t ≥ 0`), read at `n * dt`, is `step^[n] (p, v)` with the step `G` named in the directive; a solution exists, built cell by cell | exact, given `0 < dt` | lemma | 4a |
+| [`iterate_to_loop`](../Plato/TimeStep.lean) | `step^[n] s` becomes `Loop.range 0 n s (fun _ => step)` | exact | lemma | 4a |
+| `iterate_guard` | `f^[n] s` becomes a loop over `(ok, s)` that applies `f` while a decidable `P s` holds and clears `ok` otherwise, returning the state if `ok` and `f^[n] s` if not; `plato_view` then removes the fallback | exact | lemma | 4a |
 
 Which integrator results depends only on which difference each derivative uses. Forward for the velocity and backward for the position gives symplectic Euler.
 

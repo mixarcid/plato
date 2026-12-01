@@ -133,23 +133,27 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 
 **From the ODE to a loop, over the reals**
 - [x] `NewtonForward` with `HasDerivAt` and no smoothness; `newton_forward_flat` as `Classical.epsilon`
-- [ ] `Limit dt` as a rule on propositions, recorded in the certificate
-- [ ] `slope_limit` and `Limit dt` applied inside the predicate
-- [ ] `solve_recurrence`, `grid_solution` with the precondition `0 < dt`
-- [ ] `iterate_to_loop`
+- [ ] Restrictions: float arrays, `dt : F64` with `0 < dt.toReal`, time `n * dt.toReal`
+- [ ] `Limit` on the operator `HasLim0`; scope tuples holding proofs; a directive applying it inside the predicate
+- [ ] `slope_limit`
+- [ ] `grid_solution` on the post-Limit predicate, with existence
+- [x] `iterate_to_loop`
+- [ ] `iterate_guard` and the guard view
 
 **Floats and forces**
-- [ ] Restriction to float arrays `σ ε : F64Array (N * N)`, `pos vel : F64Array (3 * N)`, `dt : F64`
-- [ ] `Round64` and the fold for the update loop
-- [ ] `use_compiled`: the force call replaced by `lj_F.s19` through `lj_F_compiled.cert`
+- [ ] Vector update to an elementwise loop over flat states
+- [ ] `Round64` of the update and of each force component; fold of the time loop state
+- [ ] `use_compiled`: the force replaced by `lj_F.s19` through `lj_F_compiled.cert`
 
 **Memory and lowering**
-- [ ] `reuse_buffer` for the force buffer
-- [ ] Lowering with several written buffers (`x`, `u`, forces) and a nested loop in let position inside the time loop
+- [ ] `reuse_buffer` for the force buffer, with a loop-invariant congruence lemma
+- [ ] Base and LLVM: a `Bool` in a loop state, a conditional, `fcmp oeq` for the guard
+- [ ] Lowering with several written buffers (`x`, `u`, forces)
+- [ ] Runtime `callWrite` for several written buffers (trusted glue: needs your approval)
 
 **Finish**
-- [ ] Rust baseline with the same operation order; results agree bit for bit
-- [ ] Benchmark within 10% of Rust
+- [x] Rust baseline with the same operation order
+- [ ] Results agree bit for bit; benchmark within 10% of Rust
 - [ ] `docs/TRACE_newton_forward.md` from the real stages
 
 ## Rung 4b: trajectory harness

@@ -275,12 +275,24 @@ A function that returns an array, like `lj_F` returning `Positions N`, ends as a
 
 The trajectory `newton_forward U pos vel t` is spec-only: `Classical.epsilon` of the predicate `NewtonForward`, which says that positions `x` and velocities `u` start at `pos` and `vel`, and that for `t ≥ 0`, `HasDerivAt x (u t) t` and `HasDerivAt u (-(∇U (x t)) - u t) t`. There is no smoothness conjunct, so the discretized predicate has a solution that can be constructed. The pipeline for `newton_forward (lj_U σ ε) pos vel (n * dt)`:
 
-- **Derivatives as limits.** `hasDerivAt_iff_tendsto_slope` rewrites each `HasDerivAt` inside the predicate as "the difference quotient tends to the derivative". Exact.
-- **`Limit dt`, twice.** The velocity's quotient is evaluated at `h = dt` (forward) and the position's at `h = -dt` (backward). The predicate becomes `u (t + dt) = u t + dt • (-(∇U (x t)) - u t)` and `x s = x (s - dt) + dt • u s`, for `t, s ≥ 0`: symplectic Euler, one force evaluation per step. Each use is lifted pointwise over `t`.
-- **Grid solution.** For `0 < dt`, any `(x, u)` satisfying the step equations has `(x (n * dt), u (n * dt)) = step^[n] (pos, vel)`, and one exists: the initial state on `[0, dt)`, then `⌊t / dt⌋` steps. So `Classical.epsilon` of the discretized predicate, read at `n * dt`, is the iterated step. Exact, with the precondition `0 < dt`.
+- **Restrictions first.** `plato_restrict` needs an identity view, so both restrictions come first: `σ ε : F64Array (N * N)`, `pos vel : F64Array (3 * N)`, `dt : F64` with the precondition `0 < dt.toReal`, `n : ℕ` with time `n * dt.toReal`, and the size bound in the form `lj_F` uses.
+- **Derivatives as limits.** `hasDerivAt_iff_tendsto_slope_zero` rewrites each `HasDerivAt` inside the predicate as `HasLim0 (fun h => h⁻¹ • (f (t + h) - f t)) L`, where `HasLim0 E L` is `Tendsto E (𝓝[≠] 0) (𝓝 L)`. Exact.
+- **`Limit dt`, twice.** The rule's values are the operator, not the proposition, because any two propositions are related by some `Tendsto` statement and its value at `h`:
+
+  ```lean
+  def Limit : Rule where
+    name := "Limit"
+    α := (n : ℕ) → (ℝ → ℝ^n) → ℝ^n → Prop
+    rel A B := A = @HasLim0 ∧ ∃ h > 0, B = (fun _ E L => E h = L) ∨ B = (fun _ E L => E (-h) = L)
+  ```
+
+  The place's scope holds `dt` and the proof of `0 < dt.toReal`, so a scope tuple may hold proofs. The velocity's quotient is evaluated at `dt` (forward) and the position's at `-dt` (backward): symplectic Euler, one force evaluation per step.
+- **Grid solution.** One lemma, stated on the predicate as `Limit dt` leaves it, with the step `G` given in the directive: every solution has `(x (n * dt), u (n * dt)) = step^[n] (pos, vel)`, with `step (x, u) = let u' := u + dt • (G x - u); (x + dt • u', u')`, and one exists (the grid values on each cell `[k dt, (k + 1) dt)`, and `pos - dt • vel` before 0). So `Classical.epsilon` of the predicate, read at `n * dt`, is the iterated step. Exact, given `0 < dt`.
 - **Iteration as a loop.** `step^[n] s = Loop.range 0 n s (fun _ => step)`.
-- **Forces from rung 3.** The step contains `-(∇U x)` with `U = flatten_U (lj_U σ ε)`, which is `lj_F`. Once the state is float arrays, the call `lj_F σ ε (unflatten … x)` has the shape `lj_F`'s chain starts from after its restrictions, and `use_compiled` replaces it by `lj_F.s19`, using `lj_F_compiled.cert` inside the step's context through `Cert.map`. Its approximation uses join the trajectory's certificate at that place. The lowering inlines the Base stage, by unfolding its definition.
-- **Memory.** The time loop's state is the buffers of `x` and `u`, written in place under the linearity rule. The force buffer, which `lj_F.s19` starts from `zeros`, is created and dead within one step; `reuse_buffer` makes it part of the loop state, allocated once by the wrapper and cleared each step by a loop of zero stores (`fill b 0 = zeros n` when `size b = n`). The LLVM function allocates nothing, and writes several buffers.
+- **Distinctness guard.** The forces equal the compiled ones only at distinct positions, and that holds or fails along the trajectory, not on the inputs. `iterate_guard` turns `f^[n] s` into a loop carrying a flag, `(ok, s)`, that applies `f` while a decidable `P s` holds and stops otherwise, and returns `f^[n] s` when the flag stays true. `plato_view` removes the fallback, so the compiled function returns the flag with the state; `ok = false` claims nothing. In the loop, `P s` is in scope where the forces are computed.
+- **Elementwise update.** The vector update of the state becomes, by `Loop.range_map`, a loop over components of flat `ℕ → ℝ` states with `Function.update`, as in [array results](#array-results).
+- **Floats and forces from rung 3.** The step contains `-(∇U x)` with `U = flatten_U (lj_U σ ε)`, which is `flatten_pos (lj_F σ ε (unflatten_pos x))`. Each force component is rounded with `Round64` along with the update's operations, so the fold turns the states into `F64Array`s and the force into `F64.ofReal` of the real `lj_F` on float positions read as reals. That is the shape `lj_F`'s chain starts from after its restrictions, and `use_compiled` replaces it by `lj_F.s19`, using `lj_F_compiled.cert` inside the step's context through `Cert.map`; `F64.ofReal` of a float's real value is that float. `lj_F`'s approximation uses join the trajectory's certificate at that place. The lowering inlines the Base stage.
+- **Memory.** The time loop's state is the buffers of `x` and `u`, written in place under the linearity rule. The force buffer, which `lj_F.s19` starts from `zeros`, is created and dead within one step; `reuse_buffer` makes it part of the loop state, allocated once by the wrapper and cleared each step by a loop of zero stores (`fill b 0 = zeros n`, with `size b = n` as a loop invariant). The LLVM function allocates nothing and writes several buffers, which the runtime's `callWrite` must accept.
 
 ## Open questions
 
