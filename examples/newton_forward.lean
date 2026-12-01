@@ -1,5 +1,6 @@
 import Plato
 import «lj»
+import «lj_F»
 
 /-! The compilation of `newton_forward`, the trajectory, from the spec towards LLVM. See
 `docs/PLAN.md`, rung 4a. -/
@@ -19,6 +20,19 @@ theorem neg_gradient_lj_U {N : ℕ} (σ ε : Fin N → Fin N → ℝ) (x : ℝ^(
 theorem unflatten_vecOf {N : ℕ} (a : ℕ → ℝ) :
     unflatten_pos (vecOf (N * 3) a) = fun i : Fin N => pt3 (a (3 * i)) (a (3 * i + 1)) (a (3 * i + 2)) :=
   invFun_vecOf a
+
+/-- The flat state of the points of an array of `3 * N` floats is the array's values. -/
+theorem flatOf_flatten_unflatten3 {N : ℕ} (A : F64Array (3 * N)) (k : ℕ) :
+    flatOf (flatten_pos (unflatten3 N A.toReals)) k = (A.get k).toReal := by
+  unfold flatOf flatten_pos
+  split_ifs with h
+  · rw [PiLp.toLp_apply, unflatten3_apply, ← PackedArray.toReals_apply]
+    have hd : ((⟨k, h⟩ : Fin (N * 3)).divNat : ℕ) = k / 3 := Fin.coe_divNat _
+    have hm : ((⟨k, h⟩ : Fin (N * 3)).modNat : ℕ) = k % 3 := Fin.coe_modNat _
+    generalize (⟨k, h⟩ : Fin (N * 3)).modNat = c at hm
+    generalize (⟨k, h⟩ : Fin (N * 3)).divNat = i at hd
+    fin_cases c <;> simp at hm <;> simp [hd] <;> congr 1 <;> omega
+  · exact (PackedArray.toReals_of_ge A (by omega)).symm
 
 plato_start newton_forward.s0 := fun N (σ ε : Matrix (Fin N) (Fin N) ℝ) (pos vel : Positions N)
     (t : ℝ) => newton_forward (lj_U σ ε) pos vel t
@@ -66,4 +80,19 @@ plato_view newton_forward.s9 := newton_forward.s8 as fun N _ _ _ _ _ _ _ _ r =>
 plato_stage newton_forward.s10 := newton_forward.s9 by
   simp (config := { zeta := false }) only [neg_gradient_lj_U, unflatten_vecOf]
 
-#print newton_forward.s10
+plato_approx newton_forward.s11 := newton_forward.s10 by round64
+
+plato_fold newton_forward.s12 := newton_forward.s11 size 3 * N
+
+plato_stage newton_forward.s13 := newton_forward.s12 by
+  simp (config := { zeta := false }) only [pt3_ne_iff, PackedArray.toReals_apply, ← dite_eq_ite]
+
+plato_use newton_forward.s14 := newton_forward.s13 using lj_F.s19
+
+plato_stage newton_forward.s15 := newton_forward.s14 by
+  inline_let f
+  simp (config := { zeta := false }) only [flatOf_flatten_unflatten3,
+    Flt.add_mul_ofReal_sub (e := 11) (m := 52) (by norm_num)]
+
+#print newton_forward.s15
+#plato_report newton_forward.s15

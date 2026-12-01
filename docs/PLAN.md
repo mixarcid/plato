@@ -143,8 +143,8 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 
 **Floats and forces**
 - [x] Vector update to an elementwise loop over flat states (`flat_euler`, `update_loop`); force as `lj_F` on points of the flat state
-- [ ] `Round64` of the update and of each force component; fold of the time loop state
-- [ ] `use_compiled`: the force replaced by `lj_F.s19` through `lj_F_compiled.cert`
+- [x] `Round64` of the update; fold of the time loop state (pairs, `if`, an opaque force `let`); guard in `lj_F`'s `hd` form under a `dite`
+- [x] `use_compiled` (`plato_use`): the force replaced by `lj_F.s19` through `lj_F.s19.cert`; the fused update lemma removes the last `ofReal`
 
 **Memory and lowering**
 - [ ] `reuse_buffer` for the force buffer, with a loop-invariant congruence lemma

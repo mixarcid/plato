@@ -324,6 +324,17 @@ theorem get_zero (k : ℕ) : (zero α n).get k = Storable.decode (Vector.replica
   · simp [ByteArray.zeros, ByteArray.getElem_eq_getElem_data]
   · rfl
 
+/-- Past the end, an element is the value of zero bytes. -/
+theorem get_of_ge (x : PackedArray α n) {k : ℕ} (h : n ≤ k) :
+    x.get k = Storable.decode (Vector.replicate (Storable.size α) 0) := by
+  unfold get ByteArray.read
+  congr 1
+  ext i hi
+  simp only [ByteArray.readBytes, ByteArray.byteAt, Vector.getElem_ofFn, Vector.getElem_replicate]
+  have hs := x.2
+  have := Nat.mul_le_mul_left (Storable.size α) h
+  rw [dif_neg (by omega)]
+
 /-- A buffer of the right size is read back unchanged. -/
 theorem ofBuf_val (x : PackedArray α n) : ofBuf n x.1 = x := by
   unfold ofBuf; exact dite_eq_left_of_eq_true (eq_true x.2) |>.trans rfl
@@ -353,6 +364,11 @@ theorem toReals_zero (n : ℕ) : (zero F64 n).toReals = 0 := by
   ext k
   rw [toReals_apply, get_zero]
   exact Flt.toReal_zero false
+
+/-- An array of floats reads as 0 past its end. -/
+theorem toReals_of_ge (x : PackedArray F64 n) {k : ℕ} (h : n ≤ k) : x.toReals k = 0 := by
+  rw [toReals_apply, get_of_ge x h, ← get_zero (n := n) k]
+  exact (congrFun (toReals_zero n) k : _)
 
 end PackedArray
 

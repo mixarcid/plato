@@ -42,6 +42,11 @@ theorem pt3_ne {x y z x' y' z' : ℝ} (h : ¬ (x = x' ∧ y = y' ∧ z = z')) :
     Matrix.cons_val_two, Matrix.head_cons, Matrix.tail_cons, Prod.mk.injEq] at this
   exact h this
 
+/-- Two points differ exactly when their coordinates are not all equal. -/
+theorem pt3_ne_iff {x y z x' y' z' : ℝ} :
+    pt3 x y z ≠ pt3 x' y' z' ↔ ¬ (x = x' ∧ y = y' ∧ z = z') := by
+  refine ⟨fun h e => h (by rw [e.1, e.2.1, e.2.2]), pt3_ne⟩
+
 section Updates
 
 variable {α M : Type*} [AddCommGroup M]
