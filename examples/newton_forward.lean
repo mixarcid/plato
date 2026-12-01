@@ -94,5 +94,4 @@ plato_stage newton_forward.s15 := newton_forward.s14 by
   simp (config := { zeta := false }) only [flatOf_flatten_unflatten3,
     Flt.add_mul_ofReal_sub (e := 11) (m := 52) (by norm_num)]
 
-#print newton_forward.s15
 #plato_report newton_forward.s15
