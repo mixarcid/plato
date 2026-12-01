@@ -15,6 +15,7 @@ import Plato.ToU64
 import Plato.Structure
 import Plato.Session
 import Plato.Round
+import Plato.Limit
 import Plato.Fold
 import Plato.Report
 import Plato.LLVM.Lower

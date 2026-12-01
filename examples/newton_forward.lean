@@ -1,0 +1,35 @@
+import Plato
+import «lj»
+
+/-! The compilation of `newton_forward`, the trajectory, from the spec towards LLVM. See
+`docs/PLAN.md`, rung 4a. -/
+
+open Plato
+
+plato_start newton_forward.s0 := fun N (σ ε : Matrix (Fin N) (Fin N) ℝ) (pos vel : Positions N)
+    (t : ℝ) => newton_forward (lj_U σ ε) pos vel t
+
+plato_restrict newton_forward.s1 := newton_forward.s0 via fun (N : ℕ)
+    (_h : 16 * (N * N) + 24 * N < 2 ^ 64) (σ ε : F64Array (N * N)) (pos vel : F64Array (3 * N))
+    (n : ℕ) (dt : F64) (_hdt : 0 < dt.toReal) =>
+  newton_forward.s0 N (fun i j => (σ.get (N * ↑i + ↑j)).toReal)
+    (fun i j => (ε.get (N * ↑i + ↑j)).toReal)
+    (fun i => pt3 (pos.get (3 * ↑i)).toReal (pos.get (3 * ↑i + 1)).toReal
+      (pos.get (3 * ↑i + 2)).toReal)
+    (fun i => pt3 (vel.get (3 * ↑i)).toReal (vel.get (3 * ↑i + 1)).toReal
+      (vel.get (3 * ↑i + 2)).toReal)
+    (n * dt.toReal)
+
+plato_stage newton_forward.s2 := newton_forward.s1 by
+  unfold newton_forward newton_forward_flat NewtonForward; simp only [slope_limit]
+
+
+
+plato_limit newton_forward.s3 := newton_forward.s2 at dt.toReal, _hdt by backward, forward
+
+plato_stage newton_forward.s4 := newton_forward.s3 by
+  rw [grid_solution_fst (fun x u => -gradient (flatten_U (lj_U
+    (fun i j => (σ.get (N * ↑i + ↑j)).toReal) (fun i j => (ε.get (N * ↑i + ↑j)).toReal))) x - u)
+    _ _ _hdt]
+
+#print newton_forward.s4

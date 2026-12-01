@@ -67,6 +67,23 @@ def Limit : Rule where
   α := (n : ℕ) → (ℝ → EuclideanSpace ℝ (Fin n)) → EuclideanSpace ℝ (Fin n) → Prop
   rel A B := A = @HasLim0 ∧ ∃ h > 0, B = (fun _ E L => E h = L) ∨ B = (fun _ E L => E (-h) = L)
 
+/-- The left side of every `Limit` use: the limit operator, whatever the step. -/
+def Limit.lhs : {h : ℝ // 0 < h} → Limit.α := fun _ => @HasLim0
+
+/-- The forward replacement: the value at `h`. -/
+def Limit.fwd : {h : ℝ // 0 < h} → Limit.α := fun h _ E L => E h.1 = L
+
+/-- The backward replacement: the value at `-h`. -/
+def Limit.bwd : {h : ℝ // 0 < h} → Limit.α := fun h _ E L => E (-h.1) = L
+
+/-- `Limit` permits the forward replacement. -/
+theorem Limit.ok_fwd (h : {h : ℝ // 0 < h}) : Limit.rel (Limit.lhs h) (Limit.fwd h) :=
+  ⟨rfl, h.1, h.2, Or.inl rfl⟩
+
+/-- `Limit` permits the backward replacement. -/
+theorem Limit.ok_bwd (h : {h : ℝ // 0 < h}) : Limit.rel (Limit.lhs h) (Limit.bwd h) :=
+  ⟨rfl, h.1, h.2, Or.inr rfl⟩
+
 /-- The guarded iteration in `iterate_guard`: if the flag is set, the state is `f^[n] s`. -/
 theorem guard_loop_spec (P : S → Prop) [DecidablePred P] (f : S → S) (s : S) (n : ℕ)
     (h : (Loop.range 0 n (true, s) fun _ q => if P q.2 then (q.1, f q.2) else (false, q.2)).1) :
@@ -134,7 +151,7 @@ theorem gridSol_spec (G : E → E → E) (p v : E) {dt : ℝ} (hdt : 0 < dt) :
   have hne : dt ≠ 0 := hdt.ne'
   have hfwd : ∀ t, 0 ≤ t → gridSol G p v dt (t + dt) = eulerStep G dt (gridSol G p v dt t) := by
     intro t ht
-    simp only [gridSol, if_pos ht, if_pos (by positivity : 0 ≤ t + dt)]
+    simp only [gridSol, ht, (by positivity : 0 ≤ t + dt), ↓reduceIte]
     exact floor_steps hdt _ _ t ht
   refine ⟨by simp [gridSol], by simp [gridSol], fun t ht => ⟨?_, ?_⟩⟩
   · by_cases h1 : dt ≤ t
@@ -144,8 +161,8 @@ theorem gridSol_spec (G : E → E → E) (p v : E) {dt : ℝ} (hdt : 0 < dt) :
       rw [show ∀ a b : E, a - (a + b) = -b from fun a b => by abel, smul_neg, smul_smul,
         show (-dt)⁻¹ * dt = -1 by field_simp, neg_one_smul, neg_neg]
     · have h0 : ⌊t / dt⌋₊ = 0 := Nat.floor_eq_zero.mpr ((div_lt_one hdt).mpr (by linarith))
-      simp only [gridSol, if_pos ht, h0, Function.iterate_zero, id,
-        if_neg (by linarith : ¬ 0 ≤ t + -dt)]
+      simp only [gridSol, ht, h0, Function.iterate_zero, id, (by linarith : ¬ 0 ≤ t + -dt),
+        ↓reduceIte]
       rw [sub_sub_cancel_left, smul_neg, smul_smul, show (-dt)⁻¹ * dt = -1 by field_simp,
         neg_one_smul, neg_neg]
   · simp only [hfwd t ht, eulerStep]
@@ -158,6 +175,15 @@ theorem grid_solution (G : E → E → E) (p v : E) {dt : ℝ} (hdt : 0 < dt) (n
       (Classical.epsilon (GridEqs G p v dt)).2 (n * dt)) = (eulerStep G dt)^[n] (p, v) :=
   epsilon_grid (fun (s : (ℝ → E) × (ℝ → E)) t => (s.1 t, s.2 t)) hdt.le
     (fun s hs => ⟨by rw [hs.1, hs.2.1], gridEqs_step hdt hs⟩) ⟨_, gridSol_spec G p v hdt⟩ n
+
+/-- `grid_solution` for the positions, with `GridEqs` written out so that it rewrites the
+predicate as `Limit dt` leaves it. -/
+theorem grid_solution_fst (G : E → E → E) (p v : E) {dt : ℝ} (hdt : 0 < dt) (n : ℕ) :
+    (Classical.epsilon fun s : (ℝ → E) × (ℝ → E) => s.1 0 = p ∧ s.2 0 = v ∧ ∀ t ≥ 0,
+      (-dt)⁻¹ • (s.1 (t + -dt) - s.1 t) = s.2 t ∧
+        dt⁻¹ • (s.2 (t + dt) - s.2 t) = G (s.1 t) (s.2 t)).1 (n * dt) =
+      ((eulerStep G dt)^[n] (p, v)).1 :=
+  congrArg Prod.fst (grid_solution G p v hdt n)
 
 end Grid
 

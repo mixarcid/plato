@@ -143,4 +143,13 @@ theorem unflatten_flatten (G : Fin N → EuclideanSpace ℝ (Fin d)) :
   funext i; ext c
   simp [fpe_divNat, fpe_modNat]
 
+/-- Flattening an unflattened vector gives it back. -/
+theorem flatten_unflatten (x : EuclideanSpace ℝ (Fin (N * d))) :
+    (WithLp.toLp 2 fun k => Function.invFun (fun (p : Fin N → EuclideanSpace ℝ (Fin d)) =>
+        (WithLp.toLp 2 fun i => p i.divNat i.modNat : EuclideanSpace ℝ (Fin (N * d)))) x
+      k.divNat k.modNat : EuclideanSpace ℝ (Fin (N * d))) = x := by
+  rw [invFun_flatten]
+  ext k
+  simp [fpe_divNat_modNat]
+
 end Plato
