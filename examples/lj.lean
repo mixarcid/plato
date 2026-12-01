@@ -36,18 +36,18 @@ noncomputable def flatten_U (U: Positions N → ℝ) : (ℝ^(N*3)) → ℝ :=
 noncomputable def lj_F (σ ε : Matrix (Fin N) (Fin N) ℝ) (pos : Positions N) : Positions N :=
   unflatten_pos (-(∇ (flatten_U (lj_U σ ε)) (flatten_pos pos)))
 
-def NewtonForward (U : (ℝ^(N*3)) → ℝ) (initPos initVeloc : ℝ^(N*3)) : Type :=
-  { x : ℝ → ℝ^(N*3) //
-    x 0 = initPos ∧
-    deriv x 0 = initVeloc ∧
-    (∀ t ≥ 0, deriv (deriv x) t = -(∇ U (x t)) - (deriv x t)) ∧
-    ContDiff ℝ 2 x
-  }
+/-- Damped Newtonian motion in the potential `U`: positions `x` and velocities `u` start at
+`initPos` and `initVeloc`, and for `t ≥ 0` the velocity is the derivative of the position and the
+acceleration is the force minus the velocity. -/
+def NewtonForward (U : (ℝ^(N*3)) → ℝ) (initPos initVeloc : ℝ^(N*3)) (x u : ℝ → ℝ^(N*3)) : Prop :=
+  x 0 = initPos ∧ u 0 = initVeloc ∧
+  ∀ t ≥ 0, HasDerivAt x (u t) t ∧ HasDerivAt u (-(∇ U (x t)) - u t) t
 
-noncomputable opaque newton_forward_flat (U : (ℝ^(N*3)) → ℝ) (initPos initVeloc : ℝ^(N*3))
-    [Nonempty (NewtonForward U initPos initVeloc)] : NewtonForward U initPos initVeloc
+/-- Some solution of `NewtonForward`, as positions and velocities. -/
+noncomputable def newton_forward_flat (U : (ℝ^(N*3)) → ℝ) (initPos initVeloc : ℝ^(N*3)) :
+    (ℝ → ℝ^(N*3)) × (ℝ → ℝ^(N*3)) :=
+  Classical.epsilon fun s => NewtonForward U initPos initVeloc s.1 s.2
 
-noncomputable def newton_forward (U : Positions N → ℝ) (initPos initVeloc : Positions N)
-  [Nonempty (NewtonForward (flatten_U U) (flatten_pos initPos) (flatten_pos initVeloc))] : ℝ → Positions N :=
-  let x_flat := newton_forward_flat (flatten_U U) (flatten_pos initPos) (flatten_pos initVeloc)
-  fun t => unflatten_pos (x_flat.val t)
+/-- The positions at time `t` of the trajectory from `initPos` and `initVeloc` in the potential `U`. -/
+noncomputable def newton_forward (U : Positions N → ℝ) (initPos initVeloc : Positions N) : ℝ → Positions N :=
+  fun t => unflatten_pos ((newton_forward_flat (flatten_U U) (flatten_pos initPos) (flatten_pos initVeloc)).1 t)

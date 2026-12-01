@@ -126,3 +126,32 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 - [x] Rust baseline `lj_f` with the same operation order; results agree bit for bit
 - [x] Benchmark within 10% of Rust
 - [x] `docs/TRACE_lj_F.md` from the real stages
+
+## Rung 4a: trajectory
+
+Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../examples/lj.lean), compiled to a time loop of symplectic Euler steps around the rung 3 force code, with `dt` a float input. Within 10% of a Rust baseline and agreeing with it bit for bit. Design in [SPEC](SPEC.md#time-stepping).
+
+**From the ODE to a loop, over the reals**
+- [x] `NewtonForward` with `HasDerivAt` and no smoothness; `newton_forward_flat` as `Classical.epsilon`
+- [ ] `Limit dt` as a rule on propositions, recorded in the certificate
+- [ ] `slope_limit` and `Limit dt` applied inside the predicate
+- [ ] `solve_recurrence`, `grid_solution` with the precondition `0 < dt`
+- [ ] `iterate_to_loop`
+
+**Floats and forces**
+- [ ] Restriction to float arrays `σ ε : F64Array (N * N)`, `pos vel : F64Array (3 * N)`, `dt : F64`
+- [ ] `Round64` and the fold for the update loop
+- [ ] `use_compiled`: the force call replaced by `lj_F.s19` through `lj_F_compiled.cert`
+
+**Memory and lowering**
+- [ ] `reuse_buffer` for the force buffer
+- [ ] Lowering with several written buffers (`x`, `u`, forces) and a nested loop in let position inside the time loop
+
+**Finish**
+- [ ] Rust baseline with the same operation order; results agree bit for bit
+- [ ] Benchmark within 10% of Rust
+- [ ] `docs/TRACE_newton_forward.md` from the real stages
+
+## Rung 4b: trajectory harness
+
+PDB and DCD output through the `World` model ([SPEC](SPEC.md#input-and-output)). Designed after 4a; the POSIX-level external functions are an addition to the trusted base and need your approval.

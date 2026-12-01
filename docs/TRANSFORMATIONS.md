@@ -37,7 +37,7 @@ Everything else in this document is proven.
 | [`let_intro`](../Plato/Structure.lean) | names the largest repeated subexpression so it is computed once, repeatedly; the proof is `rfl` | exact | driver | 1 |
 | [`hoist_invariant`](../Plato/Loop.lean) | moves the `let`s and the largest real or float subterms of a loop body that do not depend on the loop's variables out of the loop, as `let`s; the proof is `rfl` | exact | driver | 2 |
 | [`rewrite_by`](../Plato/Structure.lean) | replaces an expression by a given equal one, with the equality proven by a supplied tactic (`ring`, `field_simp`, …). The general escape hatch; Mathlib's conv tactic `equals`. | exact | lemma | 1 |
-| `instantiate_spec` | replaces a spec-only function by a given function that satisfies the same type, and re-checks everything that depends on it | exact | driver | 4 |
+| `use_compiled` | a call of a compiled function on encoded inputs becomes its Base stage, by its certificate placed in the caller's context with `Cert.map`; its approximation uses join the caller's certificate | as the callee's chain | driver | 4a |
 
 ## Real-number algebra
 
@@ -65,15 +65,13 @@ The differentiability condition is an [open question](SPEC.md#open-questions): L
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
-| `deriv_as_limit` | `deriv x t` becomes the limit of a difference quotient as `h → 0`. Variants: forward, backward, central. | exact, given `x` differentiable | lemma | 4 |
-| `second_deriv_as_limit` | `deriv (deriv x) t` becomes the limit of `(x (t+h) - 2 * x t + x (t-h)) / h^2` | exact, given `x` twice continuously differentiable | lemma | 4 |
-| `Limit dt` | drops a limit, evaluating at `h = dt` | approximation | lemma | 4 |
-| `solve_recurrence` | rearranges the resulting difference equation to give `x (t+dt)` from earlier values | exact | lemma | 4 |
-| `grid_solution` | any function satisfying the difference equation, evaluated at `n * dt`, equals `n` applications of the step function to the initial state | exact, given a solution exists | lemma | 4 |
-| `iterate_to_loop` | `n` applications of a step function become a loop carrying the state | exact | lemma | 4 |
-| `rolling_window` | a time-indexed sequence of which only the last `k` entries are used is stored as `k` values | exact | driver | 4 |
+| `slope_limit` | inside a predicate, `HasDerivAt f L t` becomes "`(f (t + h) - f t) / h` tends to `L` as `h → 0`" (`hasDerivAt_iff_tendsto_slope`) | exact | lemma | 4a |
+| `Limit dt` | "`E h` tends to `L` as `h → 0`" becomes `E dt = L` (forward) or `E (-dt) = L` (backward), lifted pointwise over the variables in scope | approximation | rule | 4a |
+| `grid_solution` | for `0 < dt`, `Classical.epsilon` of a predicate of step equations `s (t + dt) = step (s t)` for `t ≥ 0`, with `s 0 = s₀`, read at `n * dt`, is `step^[n] s₀`; a solution exists, built from `s₀` on `[0, dt)` | exact, given `0 < dt` | lemma | 4a |
+| `solve_recurrence` | rearranges the step equations into that form: the backward position equation is shifted by `dt` and uses the new velocity | exact | lemma | 4a |
+| `iterate_to_loop` | `step^[n] s` becomes `Loop.range 0 n s (fun _ => step)` | exact | lemma | 4a |
 
-Which integrator results depends only on which variants of `deriv_as_limit` and `second_deriv_as_limit` are chosen. The central second difference gives Verlet. The way `Limit dt` acts inside a spec-only function's type is an [open question](SPEC.md#open-questions).
+Which integrator results depends only on which difference each derivative uses. Forward for the velocity and backward for the position gives symplectic Euler.
 
 ## Sums and loops
 
@@ -120,7 +118,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 | [`plato_view`](../Plato/Session.lean) | `fun xs => V xs e` becomes `fun xs => e`, with `V` joining the stage's view, for example `unflatten3` taken off a function returning points | exact, by `rfl` | command | 3 |
 | [`fn_to_mem`](../Plato/ToMem.lean) | each read `x.get k` of a `PackedArray` becomes `x.1.read α (s * k)` and each write `x.set k y` becomes `x.1.write (s * k) y`, with the element size `s` as a literal; each `let` and loop state whose type holds a `PackedArray` (an array, or a tuple with one inside) becomes its memory form, with each array replaced by its buffer, and a `PackedArray` result is read back with `PackedArray.ofBuf`. Reads, writes and `let`s are equal by definition; each loop by `Loop.range_map` with the map to the memory form | exact | driver | 2, 3 |
 | `build_to_mem` | an output array defined by a function of the index becomes a loop of writes into a region of the buffer | exact, given the region is disjoint from what is still read | driver | 3 |
-| `update_in_place` | an array that is replaced by a new version of itself, with the old version not used again, is updated in the same region | exact, given the old version is dead | lemma | 4 |
+| `reuse_buffer` | a buffer created as `zeros n` in each iteration of a loop and dead at its end joins the loop state: allocated once by the wrapper, cleared each iteration by zero stores (`fill b 0 = zeros n` when `size b = n`) | exact | driver | 4a |
 | `aos_to_soa` | stores `x y z x y z …` as three separate arrays | exact | lemma | optional |
 | [`discharge_bounds`](../Plato/Bounds.lean) | proves the in-bounds condition of each memory access from loop bounds and the layout: unfolds `let`s, adds `c * a + c ≤ c * b` for each product with a bounded index `a < b`, then `omega` | exact | driver | 2 |
 
@@ -155,8 +153,9 @@ The PDB and DCD encoders are ordinary Plato code, compiled with the groups above
 |---|---|---|
 | 1 | `lj_pair_U` | structure of definitions, real-number algebra, floats, `vec_to_scalars`, `lower_op` |
 | 2 | `lj_U` | adds sums and loops, data in memory, `nat_to_u64`, and loops and memory in lowering |
-| 3 | forces | adds calculus, `build_to_mem`, `lower_call` |
-| 4 | trajectory and harness | adds limits and time stepping, input and output, `update_in_place`, `lower_extern` |
+| 3 | forces | adds calculus, writing arrays, `promote_slots`, `lower_store` |
+| 4a | trajectory | adds limits and time stepping, `use_compiled`, `reuse_buffer` |
+| 4b | trajectory harness | adds input and output, `lower_extern` |
 | 5 | fast CPU | adds algorithms for short-range forces, `filter_superset`, `real_to_int_floor` |
 
 Rungs 1 and 2 together need about 20 transformations. That is the size of the first library.

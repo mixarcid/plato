@@ -21,7 +21,7 @@ Plato is not a universal compiler. The library grows only as far as needed to co
 - **Shallow embedding.** At every stage the program is an ordinary Lean term. There are no intermediate languages with their own semantics, with one exception at the very bottom (LLVM).
 - **A transformation** takes a Lean term and returns a new term plus a proof that the two are equal. The Lean kernel checks every proof each time a transformation is applied, so a buggy transformation can fail but cannot produce a wrong result silently.
 - **A compilation** is a sequence of transformations:
-  1. replace spec-only (opaque) functions with simple implementations;
+  1. replace spec-only functions, written `Classical.epsilon P` ("some value satisfying `P`"), with simple implementations;
   2. large optimizations that change the algorithm;
   3. smaller optimizations;
   4. lowering to a tiny subset of Lean, called [Base](#base-and-its-loop-functions);
@@ -37,7 +37,7 @@ Some steps cannot be equalities: real numbers become floats, and an exact ODE so
 - **Always the narrowest approximation possible.** An approximation states one small idealization, and everything around it is proven. There is no opaque "use Verlet" approximation.
 - The approximation rules:
   - **`Round64` and `Round32`**: rounding a real to the nearest Float64 (or Float32) leaves it unchanged. These are two different approximations.
-  - **`Limit dt`**: an expression of the form "the limit of `E h` as `h → 0`" may be replaced by `E dt`. Integrators such as Verlet come from this plus proven identities about derivatives.
+  - **`Limit dt`**: a statement "`E h` tends to `L` as `h → 0`" may be replaced by `E dt = L`, or by `E (-dt) = L`. A derivative is such a statement about a difference quotient, so applied inside a spec-only function's predicate this turns a differential equation into a difference equation. Which difference quotient each derivative uses decides the integrator.
 - Real-number algebra is done first, where rewrites are exact. Floats come in as late as possible.
 
 ### The bottom of the chain
@@ -82,7 +82,8 @@ Each rung is compiled end to end, with the full chain down to LLVM, before the n
 | 1 | `lj_pair_U` | float approximation, Base, LLVM semantics, the final proof |
 | 2 | `lj_U` | sums to loops, data in memory |
 | 3 | forces, `-∇ lj_U` | symbolic differentiation, writing output arrays |
-| 4 | trajectory, `newton_forward U pos vel (n * dt)` | `Limit dt`, time stepping, then the PDB/DCD harness and IO |
+| 4a | trajectory, `newton_forward (lj_U σ ε) pos vel (n * dt)` | `Limit dt`, time stepping, a compiled function used inside another compilation |
+| 4b | trajectory harness | PDB/DCD output, IO |
 | 5 | fast CPU | cutoff, cell lists, neighbor lists |
 | 6 | GPU | parallel-for, GPU target |
 
@@ -270,11 +271,21 @@ A function that returns an array, like `lj_F` returning `Positions N`, ends as a
 - **Fixed slots in registers.** In the inner loop, `out[3i+c]` is updated at an index that does not depend on the loop. LLVM cannot keep it in a register, because it cannot prove `out[3j+c']` never aliases it. `promote_slots` moves such slots into the loop state: the state becomes the tuple of the slots' values and the array, and the slots are written back after the loop, by `Loop.range_map` with the map that writes the slots into the array. The float operations and their order do not change. The side conditions, that the slots are distinct from each other and from the loop's other writes, are proven by `omega` from the loop bounds.
 - **To Base.** `fn_to_mem` turns `out.get` and `out.set` into `ByteArray.read` and `ByteArray.write`, and changes each loop state and `let` whose type holds a `PackedArray` to its memory form, with each array replaced by its `ByteArray`, by `Loop.range_map`, so the Base term carries no proof; the result is read back with `PackedArray.ofBuf` (`ofBuf_val`). `nat_to_u64` gives `load` and `store`. The lowering allocates nothing: the initial `PackedArray.zero` becomes a wrapper `let`, the LLVM function returns `void`, and the wrapper reads the result from the final memory. A loop whose state holds the buffer keeps it in memory and its scalar components in `phi`s: the memory at the loop header is the initial memory with that buffer replaced by the state's buffer, and the loop invariant is that the buffer keeps its size.
 
+### Time stepping
+
+The trajectory `newton_forward U pos vel t` is spec-only: `Classical.epsilon` of the predicate `NewtonForward`, which says that positions `x` and velocities `u` start at `pos` and `vel`, and that for `t ≥ 0`, `HasDerivAt x (u t) t` and `HasDerivAt u (-(∇U (x t)) - u t) t`. There is no smoothness conjunct, so the discretized predicate has a solution that can be constructed. The pipeline for `newton_forward (lj_U σ ε) pos vel (n * dt)`:
+
+- **Derivatives as limits.** `hasDerivAt_iff_tendsto_slope` rewrites each `HasDerivAt` inside the predicate as "the difference quotient tends to the derivative". Exact.
+- **`Limit dt`, twice.** The velocity's quotient is evaluated at `h = dt` (forward) and the position's at `h = -dt` (backward). The predicate becomes `u (t + dt) = u t + dt • (-(∇U (x t)) - u t)` and `x s = x (s - dt) + dt • u s`, for `t, s ≥ 0`: symplectic Euler, one force evaluation per step. Each use is lifted pointwise over `t`.
+- **Grid solution.** For `0 < dt`, any `(x, u)` satisfying the step equations has `(x (n * dt), u (n * dt)) = step^[n] (pos, vel)`, and one exists: the initial state on `[0, dt)`, then `⌊t / dt⌋` steps. So `Classical.epsilon` of the discretized predicate, read at `n * dt`, is the iterated step. Exact, with the precondition `0 < dt`.
+- **Iteration as a loop.** `step^[n] s = Loop.range 0 n s (fun _ => step)`.
+- **Forces from rung 3.** The step contains `-(∇U x)` with `U = flatten_U (lj_U σ ε)`, which is `lj_F`. Once the state is float arrays, the call `lj_F σ ε (unflatten … x)` has the shape `lj_F`'s chain starts from after its restrictions, and `use_compiled` replaces it by `lj_F.s19`, using `lj_F_compiled.cert` inside the step's context through `Cert.map`. Its approximation uses join the trajectory's certificate at that place. The lowering inlines the Base stage, by unfolding its definition.
+- **Memory.** The time loop's state is the buffers of `x` and `u`, written in place under the linearity rule. The force buffer, which `lj_F.s19` starts from `zeros`, is created and dead within one step; `reuse_buffer` makes it part of the loop state, allocated once by the wrapper and cleared each step by a loop of zero stores (`fill b 0 = zeros n` when `size b = n`). The LLVM function allocates nothing, and writes several buffers.
+
 ## Open questions
 
 - **Reliance on LLVM's optimizer.** Proposed: run LLVM's standard optimizations on the emitted code, with strict float semantics (no fast-math), and trust it as we trust clang. Plato's transformations do what LLVM cannot: algorithms, real-number algebra, data representation. The Rust baseline uses the same optimizer.
 - **Exceptional float values.** The model covers finite values, with correct rounding and signed zeros. It does not describe infinities or NaN, and Lean's convention `x / 0 = 0` differs from hardware. The proposed trust precondition is in [the float model](#the-float-model): finite inputs, no division by zero, finite results. How this precondition is checked or stated in the final theorem is open.
-- **Approximating a spec-defined function.** `newton_forward_flat` is defined only by its type. Applying `Limit dt` means approximating inside that type's predicate, then showing that any function satisfying the discretized predicate agrees, at grid times `n * dt`, with the iterated step function. Sketch: define spec-only functions through one generic "some element satisfying `P`" operator, so that the predicate is an ordinary argument and an approximation step can act on it. The existence of a solution stays a hypothesis, as it is in [lj.lean](../examples/lj.lean). Rungs 1 to 3 do not depend on this.
 
 ## What is trusted
 
