@@ -21,12 +21,14 @@ theorem grid_of_step {dt : ℝ} {step : S → S} {s₀ : S} {s : ℝ → S} (h0 
     rw [Function.iterate_succ_apply', ← ih, ← hs _ (by positivity)]
     push_cast; ring_nf
 
-/-- `grid_solution`: if every solution of `P` starts at `s₀` and steps by `step` every `dt`, and
-some solution exists, then `Classical.epsilon P` at time `n * dt` is `step^[n] s₀`. Exact. -/
-theorem epsilon_grid [Nonempty (ℝ → S)] {P : (ℝ → S) → Prop} {dt : ℝ} {step : S → S} {s₀ : S}
-    (hdt : 0 ≤ dt) (hP : ∀ s, P s → s 0 = s₀ ∧ ∀ t ≥ 0, s (t + dt) = step (s t))
+/-- `grid_solution`: if every solution `s` of `P`, read as a function of time by `ev s`, starts at
+`s₀` and steps by `step` every `dt`, and some solution exists, then `Classical.epsilon P` read at
+time `n * dt` is `step^[n] s₀`. `ev` lets a solution be, for example, a pair of functions. Exact. -/
+theorem epsilon_grid {X : Type*} [Nonempty X] {P : X → Prop} (ev : X → ℝ → S) {dt : ℝ}
+    {step : S → S} {s₀ : S} (hdt : 0 ≤ dt)
+    (hP : ∀ s, P s → ev s 0 = s₀ ∧ ∀ t ≥ 0, ev s (t + dt) = step (ev s t))
     (hex : ∃ s, P s) (n : ℕ) :
-    Classical.epsilon P (n * dt) = step^[n] s₀ := by
+    ev (Classical.epsilon P) (n * dt) = step^[n] s₀ := by
   obtain ⟨h0, hs⟩ := hP _ (Classical.epsilon_spec hex)
   exact grid_of_step h0 hs hdt n
 
