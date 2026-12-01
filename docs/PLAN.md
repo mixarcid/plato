@@ -142,7 +142,7 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 - [x] The guard view, removing the fallback (holes `_` in `plato_view`)
 
 **Floats and forces**
-- [ ] Vector update to an elementwise loop over flat states
+- [x] Vector update to an elementwise loop over flat states (`flat_euler`, `update_loop`); force as `lj_F` on points of the flat state
 - [ ] `Round64` of the update and of each force component; fold of the time loop state
 - [ ] `use_compiled`: the force replaced by `lj_F.s19` through `lj_F_compiled.cert`
 

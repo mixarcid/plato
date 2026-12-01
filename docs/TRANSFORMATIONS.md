@@ -69,6 +69,7 @@ The differentiability condition is an [open question](SPEC.md#open-questions): L
 | [`Limit dt`](../Plato/Limit.lean) | `HasLim0 E L` becomes `E dt = L` (forward) or `E (-dt) = L` (backward), for `0 < dt` in scope, lifted pointwise over the variables in scope; the rule relates the operators, so it says exactly this | approximation | rule | 4a |
 | [`grid_solution`](../Plato/TimeStep.lean) | `Classical.epsilon` of the predicate `Limit dt` leaves, `GridEqs` (start at `(p, v)`, forward velocity and backward position equations for `t ≥ 0`), read at `n * dt`, is `(eulerStep G dt)^[n] (p, v)` with the step `G` named in the directive; a solution exists, built cell by cell | exact, given `0 < dt` | lemma | 4a |
 | [`iterate_to_loop`](../Plato/TimeStep.lean) | `step^[n] s` becomes `Loop.range 0 n s (fun _ => step)` | exact | lemma | 4a |
+| [`flat_euler`](../Plato/TimeStep.lean) | the guarded symplectic Euler loop on vectors `vecOf m x` becomes, through `vecOf`, a loop on flat states whose step computes the force once and updates the components in a loop (`update_loop`) | exact | lemma | 4a |
 | [`iterate_guard`](../Plato/TimeStep.lean) | `f^[n] s` becomes a loop over `(ok, s)` that applies `f` while a decidable `P s` holds and clears `ok` otherwise, returning the state if `ok` and `f^[n] s` if not; `plato_view` then removes the fallback | exact | lemma | 4a |
 
 Which integrator results depends only on which difference each derivative uses. Forward for the velocity and backward for the position gives symplectic Euler.

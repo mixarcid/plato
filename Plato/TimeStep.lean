@@ -1,5 +1,7 @@
 import Plato.Loop
 import Plato.Certificate
+import Plato.Points
+import Plato.Gradient
 
 /-!
 Time stepping: a spec-only trajectory, `Classical.epsilon` of a predicate of step equations, read
@@ -108,6 +110,23 @@ theorem iterate_guard {T : Type*} (P : S → Prop) [DecidablePred P] (f : S → 
   · rw [guard_loop_spec P f s n h]
   · rfl
 
+/-- `update_loop`: a loop over `k < n` that, on a pair of flat states, computes `v` from both at
+`k` and writes `fx k (x k) v` and `v` at `k`, is the pair of functions updated below `n`. Read
+from right to left, it turns an elementwise update of two vectors into a loop. Exact. -/
+theorem update_loop {M : Type*} (n : ℕ) (x u : ℕ → M) (fu fx : ℕ → M → M → M) :
+    Loop.range 0 n (x, u) (fun k s =>
+        let v := fu k (s.1 k) (s.2 k)
+        (Function.update s.1 k (fx k (s.1 k) v), Function.update s.2 k v)) =
+      (fun k => if k < n then fx k (x k) (fu k (x k) (u k)) else x k,
+        fun k => if k < n then fu k (x k) (u k) else u k) := by
+  induction n with
+  | zero => simp [Loop.range_of_le]
+  | succ n ih =>
+    rw [Loop.range_succ_hi (Nat.zero_le n), ih]
+    simp only [lt_irrefl, if_false, Prod.mk.injEq]
+    have hlt : ∀ j, j ≠ n → (j < n ↔ j ≤ n) := fun j hj => by omega
+    constructor <;> funext j <;> by_cases hj : j = n <;> simp [Function.update, hj, hlt]
+
 section Grid
 
 variable {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
@@ -186,5 +205,69 @@ theorem grid_solution_fst (G : E → E → E) (p v : E) {dt : ℝ} (hdt : 0 < dt
   congrArg Prod.fst (grid_solution G p v hdt n)
 
 end Grid
+
+/-- A flat state read as a vector of length `m`. -/
+def vecOf (m : ℕ) (x : ℕ → ℝ) : EuclideanSpace ℝ (Fin m) := WithLp.toLp 2 fun k => x k
+
+/-- A vector of length `m` read as a flat state, 0 beyond `m`. -/
+noncomputable def flatOf {m : ℕ} (f : EuclideanSpace ℝ (Fin m)) (k : ℕ) : ℝ :=
+  if h : k < m then f ⟨k, h⟩ else 0
+
+/-- `N` points stored flat, `a (3i), a (3i+1), a (3i+2)`, flattened in the order of `Fin (N * 3)`,
+are `a` read as a vector. -/
+theorem flatten_pt3 {N : ℕ} (a : ℕ → ℝ) :
+    (WithLp.toLp 2 fun k : Fin (N * 3) => (fun i : Fin N =>
+        pt3 (a (3 * i)) (a (3 * i + 1)) (a (3 * i + 2))) k.divNat k.modNat :
+      EuclideanSpace ℝ (Fin (N * 3))) = vecOf (N * 3) a := by
+  ext ⟨k, hk⟩
+  have h3 := Nat.div_add_mod k 3
+  rcases (by omega : k % 3 = 0 ∨ k % 3 = 1 ∨ k % 3 = 2) with h | h | h <;>
+    simp [vecOf, Fin.divNat, Fin.modNat, h] <;> congr 1 <;> omega
+
+/-- Unflattening `a` read as a vector gives the points `a (3i), a (3i+1), a (3i+2)`. -/
+theorem invFun_vecOf {N : ℕ} (a : ℕ → ℝ) :
+    Function.invFun (fun (p : Fin N → EuclideanSpace ℝ (Fin 3)) =>
+        (WithLp.toLp 2 fun i => p i.divNat i.modNat : EuclideanSpace ℝ (Fin (N * 3))))
+      (vecOf (N * 3) a) = fun i : Fin N => pt3 (a (3 * i)) (a (3 * i + 1)) (a (3 * i + 2)) := by
+  rw [← flatten_pt3]
+  exact unflatten_flatten (fun i : Fin N => pt3 (a (3 * i)) (a (3 * i + 1)) (a (3 * i + 2)))
+
+/-- One symplectic Euler step with `G x u = F x - u`, on vectors read from flat states: the force
+`F x` once, then a loop over the components updating velocity and position. Exact. -/
+theorem euler_flat {m : ℕ} (F : EuclideanSpace ℝ (Fin m) → EuclideanSpace ℝ (Fin m)) (dt : ℝ)
+    (x u : ℕ → ℝ) :
+    eulerStep (fun x u => F x - u) dt (vecOf m x, vecOf m u) =
+      Prod.map (vecOf m) (vecOf m) (
+        let f := F (vecOf m x)
+        Loop.range 0 m (x, u) fun k s =>
+          let v := s.2 k + dt * (flatOf f k - s.2 k)
+          (Function.update s.1 k (s.1 k + dt * v), Function.update s.2 k v)) := by
+  have h := update_loop m x u (fun k _ w => w + dt * (flatOf (F (vecOf m x)) k - w))
+    (fun _ y v => y + dt * v)
+  dsimp only at h ⊢
+  rw [h]
+  simp only [eulerStep, Prod.map, Prod.mk.injEq]
+  constructor <;> ext k <;> simp [vecOf, flatOf] <;> ring
+
+/-- `flat_euler`: the guarded symplectic Euler loop on vectors is, read through `vecOf`, a loop on
+flat states whose step computes the force once and updates the components in a loop. Exact. -/
+theorem flat_euler {m n : ℕ} (P : EuclideanSpace ℝ (Fin m) × EuclideanSpace ℝ (Fin m) → Prop)
+    [DecidablePred P] (F : EuclideanSpace ℝ (Fin m) → EuclideanSpace ℝ (Fin m)) (dt : ℝ)
+    (b : Bool) (x u : ℕ → ℝ) :
+    Loop.range 0 n (b, vecOf m x, vecOf m u) (fun _ q =>
+        if P q.2 then (q.1, eulerStep (fun x u => F x - u) dt q.2) else (false, q.2)) =
+      Prod.map id (Prod.map (vecOf m) (vecOf m)) (Loop.range 0 n (b, x, u) fun _ q =>
+        if P (vecOf m q.2.1, vecOf m q.2.2) then
+          (q.1, let f := F (vecOf m q.2.1)
+            Loop.range 0 m q.2 fun k s =>
+              let v := s.2 k + dt * (flatOf f k - s.2 k)
+              (Function.update s.1 k (s.1 k + dt * v), Function.update s.2 k v))
+        else (false, q.2)) := by
+  refine Loop.range_map (Prod.map id (Prod.map (vecOf m) (vecOf m))) (b, x, u) fun _ q _ _ => ?_
+  obtain ⟨c, y, w⟩ := q
+  simp only [Prod.map]
+  split_ifs
+  · rw [euler_flat]; rfl
+  · rfl
 
 end Plato
