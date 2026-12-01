@@ -32,4 +32,13 @@ plato_stage newton_forward.s4 := newton_forward.s3 by
     (fun i j => (σ.get (N * ↑i + ↑j)).toReal) (fun i j => (ε.get (N * ↑i + ↑j)).toReal))) x - u)
     _ _ _hdt]
 
-#print newton_forward.s4
+plato_view newton_forward.s5 := newton_forward.s4 as fun N _ _ _ _ _ _ _ _ x => unflatten_pos x
+
+plato_stage newton_forward.s6 := newton_forward.s5 by
+  rw [iterate_guard (fun q => ∀ i j : Fin N, i < j → unflatten_pos q.1 i ≠ unflatten_pos q.1 j)
+    _ _ _ Prod.fst]
+
+plato_view newton_forward.s7 := newton_forward.s6 as
+  fun N _ _ _ _ _ _ _ _ (r : Bool × (ℝ^(N * 3)) × (ℝ^(N * 3))) => if r.1 then r.2.1 else _
+
+#print newton_forward.s7

@@ -96,16 +96,16 @@ theorem guard_loop_spec (P : S → Prop) [DecidablePred P] (f : S → S) (s : S)
     split_ifs at h ⊢ with hp
     rw [Function.iterate_succ_apply', ih h]
 
-/-- `iterate_guard`: `f^[n] s` is a loop over `(ok, s)` that applies `f` while `P` holds of the
-state and clears `ok` otherwise, returning its state if `ok` stays set and `f^[n] s` if not. A
-view then removes the fallback, and `P` is in scope where `f` is applied. Exact. -/
-theorem iterate_guard (P : S → Prop) [DecidablePred P] (f : S → S) (n : ℕ) (s : S) :
-    f^[n] s =
+/-- `iterate_guard`: `g (f^[n] s)` is a loop over `(ok, s)` that applies `f` while `P` holds of the
+state and clears `ok` otherwise, then `g` of its state if `ok` stays set and `g (f^[n] s)` if not.
+A view then removes the fallback, and `P` is in scope where `f` is applied. Exact. -/
+theorem iterate_guard {T : Type*} (P : S → Prop) [DecidablePred P] (f : S → S) (n : ℕ) (s : S)
+    (g : S → T) : g (f^[n] s) =
       let r := Loop.range 0 n (true, s) (fun _ q => if P q.2 then (q.1, f q.2) else (false, q.2))
-      if r.1 then r.2 else f^[n] s := by
+      if r.1 then g r.2 else g (f^[n] s) := by
   dsimp only
   split_ifs with h
-  · exact (guard_loop_spec P f s n h).symm
+  · rw [guard_loop_spec P f s n h]
   · rfl
 
 section Grid

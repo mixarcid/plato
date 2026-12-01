@@ -116,7 +116,8 @@ syntax (name := platoRestrict) (docComment)? "plato_restrict " ident " := " iden
 
 /-- `plato_view NAME := PREV as V` takes a view off the result. `V` is a lambda over `PREV`'s
 leading arguments and a value, and `PREV`'s body must be `V xs e` up to eta; `NAME` is `fun xs => e`, and
-`V` joins the view. Exact; the certificate is `PREV`'s, by `rfl`. -/
+`V` joins the view. `V` may contain holes `_`, filled from `PREV`'s body. Exact; the
+certificate is `PREV`'s, by `rfl`. -/
 syntax (name := platoView) (docComment)? "plato_view " ident " := " ident " as " term : command
 
 @[command_elab platoStart]
@@ -199,6 +200,8 @@ def elabPlatoView : CommandElab := fun stx => do
       unless ← isDefEq (mkAppN V (xs.push e)).headBeta b do
         throwError "plato_view: the body of {prev} is not of the form V xs e:{indentExpr b}"
       mkLambdaFVars xs (← instantiateMVars e)
+    -- Holes `_` in `V` are filled by the match above, as the fallback of a guard.
+    let V ← instantiateMVars V
     let ty ← inferType val
     addStageDef name ty val
     addStageDoc name stx[0]

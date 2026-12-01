@@ -139,7 +139,7 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 - [x] `grid_solution` on the post-Limit predicate, with existence
 - [x] `iterate_to_loop`
 - [x] `iterate_guard`
-- [ ] The guard view, removing the fallback
+- [x] The guard view, removing the fallback (holes `_` in `plato_view`)
 
 **Floats and forces**
 - [ ] Vector update to an elementwise loop over flat states
