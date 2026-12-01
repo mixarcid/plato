@@ -136,7 +136,7 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 - [ ] Restrictions: float arrays, `dt : F64` with `0 < dt.toReal`, time `n * dt.toReal`
 - [x] `HasLim0`, the rule `Limit` on it, `slope_limit`
 - [ ] Scope tuples holding proofs; a directive applying `slope_limit` and `Limit` inside the predicate
-- [ ] `grid_solution` on the post-Limit predicate, with existence
+- [x] `grid_solution` on the post-Limit predicate, with existence
 - [x] `iterate_to_loop`
 - [x] `iterate_guard`
 - [ ] The guard view, removing the fallback

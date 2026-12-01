@@ -91,4 +91,74 @@ theorem iterate_guard (P : S → Prop) [DecidablePred P] (f : S → S) (n : ℕ)
   · exact (guard_loop_spec P f s n h).symm
   · rfl
 
+section Grid
+
+variable {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+
+/-- The predicate `Limit dt` leaves from a trajectory spec: positions `s.1` and velocities `s.2`
+start at `p` and `v`, and for `t ≥ 0` the backward quotient of the position is the velocity and
+the forward quotient of the velocity is `G` of both. -/
+def GridEqs (G : E → E → E) (p v : E) (dt : ℝ) (s : (ℝ → E) × (ℝ → E)) : Prop :=
+  s.1 0 = p ∧ s.2 0 = v ∧ ∀ t ≥ 0,
+    (-dt)⁻¹ • (s.1 (t + -dt) - s.1 t) = s.2 t ∧ dt⁻¹ • (s.2 (t + dt) - s.2 t) = G (s.1 t) (s.2 t)
+
+/-- One symplectic Euler step: the velocity first, then the position with the new velocity. -/
+def eulerStep (G : E → E → E) (dt : ℝ) (q : E × E) : E × E :=
+  let u := q.2 + dt • G q.1 q.2
+  (q.1 + dt • u, u)
+
+/-- A solution of `GridEqs` steps by `eulerStep` every `dt` from time 0 on. -/
+theorem gridEqs_step {G : E → E → E} {p v : E} {dt : ℝ} (hdt : 0 < dt)
+    {s : (ℝ → E) × (ℝ → E)} (hs : GridEqs G p v dt s) (t : ℝ) (ht : 0 ≤ t) :
+    (s.1 (t + dt), s.2 (t + dt)) = eulerStep G dt (s.1 t, s.2 t) := by
+  obtain ⟨-, -, h⟩ := hs
+  have hu := (h t ht).2
+  have hx := (h (t + dt) (by positivity)).1
+  rw [show t + dt + -dt = t by ring] at hx
+  have hne : dt ≠ 0 := hdt.ne'
+  have hu' : s.2 (t + dt) = s.2 t + dt • G (s.1 t) (s.2 t) := by
+    rw [← hu, smul_smul, mul_inv_cancel₀ hne, one_smul]; abel
+  have hx' : s.1 (t + dt) = s.1 t + dt • s.2 (t + dt) := by
+    rw [← hx, smul_smul, show dt * (-dt)⁻¹ = -1 by field_simp, neg_one_smul]; abel
+  simp only [eulerStep, Prod.mk.injEq]
+  exact ⟨by rw [hx', hu'], hu'⟩
+
+/-- The grid solution of `GridEqs`: `eulerStep` iterated `⌊t / dt⌋` times from `(p, v)` for
+`t ≥ 0`, and `(p - dt • v, v)` before 0. -/
+noncomputable def gridSol (G : E → E → E) (p v : E) (dt : ℝ) (t : ℝ) : E × E :=
+  if 0 ≤ t then (eulerStep G dt)^[⌊t / dt⌋₊] (p, v) else (p - dt • v, v)
+
+/-- The grid solution solves `GridEqs`. -/
+theorem gridSol_spec (G : E → E → E) (p v : E) {dt : ℝ} (hdt : 0 < dt) :
+    GridEqs G p v dt (fun t => (gridSol G p v dt t).1, fun t => (gridSol G p v dt t).2) := by
+  have hne : dt ≠ 0 := hdt.ne'
+  have hfwd : ∀ t, 0 ≤ t → gridSol G p v dt (t + dt) = eulerStep G dt (gridSol G p v dt t) := by
+    intro t ht
+    simp only [gridSol, if_pos ht, if_pos (by positivity : 0 ≤ t + dt)]
+    exact floor_steps hdt _ _ t ht
+  refine ⟨by simp [gridSol], by simp [gridSol], fun t ht => ⟨?_, ?_⟩⟩
+  · by_cases h1 : dt ≤ t
+    · have := hfwd (t + -dt) (by linarith)
+      rw [show t + -dt + dt = t by ring] at this
+      simp only [this, eulerStep]
+      rw [show ∀ a b : E, a - (a + b) = -b from fun a b => by abel, smul_neg, smul_smul,
+        show (-dt)⁻¹ * dt = -1 by field_simp, neg_one_smul, neg_neg]
+    · have h0 : ⌊t / dt⌋₊ = 0 := Nat.floor_eq_zero.mpr ((div_lt_one hdt).mpr (by linarith))
+      simp only [gridSol, if_pos ht, h0, Function.iterate_zero, id,
+        if_neg (by linarith : ¬ 0 ≤ t + -dt)]
+      rw [sub_sub_cancel_left, smul_neg, smul_smul, show (-dt)⁻¹ * dt = -1 by field_simp,
+        neg_one_smul, neg_neg]
+  · simp only [hfwd t ht, eulerStep]
+    rw [add_sub_cancel_left, smul_smul, inv_mul_cancel₀ hne, one_smul]
+
+/-- `grid_solution`: the trajectory chosen by `Classical.epsilon` from `GridEqs`, read at time
+`n * dt`, is `eulerStep` iterated `n` times from `(p, v)`. Exact, given `0 < dt`. -/
+theorem grid_solution (G : E → E → E) (p v : E) {dt : ℝ} (hdt : 0 < dt) (n : ℕ) :
+    ((Classical.epsilon (GridEqs G p v dt)).1 (n * dt),
+      (Classical.epsilon (GridEqs G p v dt)).2 (n * dt)) = (eulerStep G dt)^[n] (p, v) :=
+  epsilon_grid (fun (s : (ℝ → E) × (ℝ → E)) t => (s.1 t, s.2 t)) hdt.le
+    (fun s hs => ⟨by rw [hs.1, hs.2.1], gridEqs_step hdt hs⟩) ⟨_, gridSol_spec G p v hdt⟩ n
+
+end Grid
+
 end Plato
