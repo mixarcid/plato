@@ -301,6 +301,93 @@ theorem add_mul_ofReal_sub (he : 0 < e) (u d a : Flt e m) :
   · rw [hsub]
     simp [signZero, hz]
 
+/-- A NaN: exponent field all ones and a nonzero mantissa. -/
+def isNaN (x : Flt e m) : Bool := x.expo == 2 ^ e - 1 && x.mant != 0
+
+/-- A zero of either sign: exponent and mantissa fields both 0. -/
+def isZero (x : Flt e m) : Bool := x.expo == 0 && x.mant == 0
+
+/-- IEEE's unordered-or-not-equal comparison, LLVM's `fcmp une`: true when either operand is NaN,
+or when they differ as numbers, with +0 equal to -0. -/
+def une (a b : Flt e m) : Bool := a.isNaN || b.isNaN || !(a.bits == b.bits || (a.isZero && b.isZero))
+
+/-- The zero patterns have exponent and mantissa fields 0. -/
+theorem expo_mant_zero (s : Bool) : (zero s : Flt e m).expo = 0 ∧ (zero s : Flt e m).mant = 0 := by
+  constructor
+  · cases s
+    · simp [zero, expo]
+    · simp only [zero, expo, ite_true]
+      rw [BitVec.extractLsb'_toNat, BitVec.toNat_twoPow, two_pow_mod, Nat.shiftRight_eq_div_pow,
+        pow_add, Nat.mul_div_cancel _ (Nat.two_pow_pos m), Nat.mod_self]
+  · cases s
+    · simp [zero, mant]
+    · simp only [zero, mant, ite_true]
+      rw [BitVec.extractLsb'_toNat, BitVec.toNat_twoPow, two_pow_mod, Nat.shiftRight_zero]
+      exact Nat.mod_eq_zero_of_dvd (Nat.pow_dvd_pow 2 (by omega))
+
+/-- A finite pattern reads as 0 exactly when it is a zero. -/
+theorem toReal_eq_zero_iff {x : Flt e m} (hx : x.IsFinite) : x.toReal = 0 ↔ x.isZero = true := by
+  unfold IsFinite at hx
+  simp only [isZero, Bool.and_eq_true, beq_iff_eq]
+  by_cases h0 : x.expo = 0
+  · have hd : x.decode = some (x.sign, x.mant, 1 - bias e - m) := by
+      have hx' : (0 : ℕ) ≠ 2 ^ e - 1 := h0 ▸ hx
+      unfold decode; simp only [h0, hx', ↓reduceIte]
+    rw [toReal_of_decode hd]
+    simp only [h0, true_and]
+    have h2 : (2 : ℝ) ^ (1 - bias e - (m : ℤ)) ≠ 0 := zpow_ne_zero _ two_ne_zero
+    split_ifs <;> simp [h2]
+  · have hd : x.decode = some (x.sign, x.mant + 2 ^ m, x.expo - bias e - m) := by
+      unfold decode; simp only [hx, h0, ↓reduceIte]
+    rw [toReal_of_decode hd]
+    simp only [h0, false_and, iff_false]
+    have h2 : (2 : ℝ) ^ ((x.expo : ℤ) - bias e - (m : ℤ)) ≠ 0 := zpow_ne_zero _ two_ne_zero
+    have hM : ((x.mant : ℝ) + 2 ^ m) ≠ 0 := by positivity
+    split_ifs
+    · simp only [neg_mul, one_mul, neg_eq_zero, mul_eq_zero, h2, or_false]; push_cast; exact hM
+    · simp [h2, hM]
+
+/-- For a finite pattern, `une x 0` is `x.toReal ≠ 0`. -/
+theorem une_zero_iff (he : 0 < e) {x : Flt e m} (hx : x.IsFinite) :
+    une x (zero false) = true ↔ x.toReal ≠ 0 := by
+  have hnan : x.isNaN = false := by simp [isNaN]; intro h; exact absurd h hx
+  have hz := expo_mant_zero (e := e) (m := m) false
+  have hnan0 : (zero false : Flt e m).isNaN = false := by
+    simp only [isNaN, hz.1]; have := Nat.one_lt_two_pow (n := e) (by omega); simp; omega
+  have hzz : (zero false : Flt e m).isZero = true := by simp [isZero, hz.1, hz.2]
+  rw [ne_eq, toReal_eq_zero_iff hx]
+  simp only [une, hnan, hnan0, hzz, Bool.false_or, Bool.and_true, Bool.not_eq_true',
+    Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+  constructor
+  · intro h; simp [h.2]
+  · intro h
+    refine ⟨fun hb => ?_, by simpa using h⟩
+    have : x = zero false := by cases x; cases hb; rfl
+    rw [this] at h; exact h hzz
+
+/-- The result of a rounding with IEEE's sign rule is finite, given an exponent field. -/
+theorem isFinite_signZero (he : 0 < e) (r : ℝ) (s : Bool) (r' : ℝ) :
+    (signZero r s (ofReal r' : Flt e m)).IsFinite := by
+  have hne : (finites : Finset (Flt e m)).Nonempty :=
+    ⟨zero false, Finset.mem_filter.2 ⟨Finset.mem_univ _, isFinite_zero he false⟩⟩
+  unfold signZero
+  by_cases h : (ofReal r' : Flt e m).toReal = 0
+  · simp only [h, ↓reduceIte]; exact isFinite_zero he _
+  · simp only [h, ↓reduceIte]; exact (ofReal_nearest r' hne).1
+
+/-- Float sums are finite in the model, given an exponent field. -/
+theorem isFinite_add (he : 0 < e) (a b : Flt e m) : (a + b).IsFinite :=
+  isFinite_signZero he (a.toReal + b.toReal) _ (a.toReal + b.toReal)
+/-- Float differences are finite in the model, given an exponent field. -/
+theorem isFinite_sub (he : 0 < e) (a b : Flt e m) : (a - b).IsFinite :=
+  isFinite_signZero he (a.toReal - b.toReal) _ (a.toReal - b.toReal)
+/-- Float products are finite in the model, given an exponent field. -/
+theorem isFinite_mul (he : 0 < e) (a b : Flt e m) : (a * b).IsFinite :=
+  isFinite_signZero he (a.toReal * b.toReal) _ (a.toReal * b.toReal)
+/-- Float quotients are finite in the model, given an exponent field. -/
+theorem isFinite_div (he : 0 < e) (a b : Flt e m) : (a / b).IsFinite :=
+  isFinite_signZero he (a.toReal / b.toReal) _ (a.toReal / b.toReal)
+
 end Flt
 
 /-- An `F64` from its bits as a `UInt64`, the form used by memory and by Lean's `Float.toBits`. -/

@@ -63,7 +63,7 @@ plato_stage newton_forward.s4 := newton_forward.s3 by
 plato_view newton_forward.s5 := newton_forward.s4 as fun N _ _ _ _ _ _ _ _ x => unflatten_pos x
 
 plato_stage newton_forward.s6 := newton_forward.s5 by
-  rw [iterate_guard (fun q => ∀ i j : Fin N, i < j → unflatten_pos q.1 i ≠ unflatten_pos q.1 j)
+  rw [iterate_guard (fun q => ∀ i j : Fin N, i < j → sqDistRnd (unflatten_pos q.1 i) (unflatten_pos q.1 j) ≠ 0)
     _ _ _ Prod.fst]
 
 plato_view newton_forward.s7 := newton_forward.s6 as
@@ -72,7 +72,7 @@ plato_view newton_forward.s7 := newton_forward.s6 as
 plato_stage newton_forward.s8 := newton_forward.s7 by
   unfold flatten_pos
   rw [flatten_pt3 (fun k => (pos.get k).toReal), flatten_pt3 (fun k => (vel.get k).toReal),
-    flat_euler (fun q => ∀ i j : Fin N, i < j → unflatten_pos q.1 i ≠ unflatten_pos q.1 j)]
+    flat_euler (fun q => ∀ i j : Fin N, i < j → sqDistRnd (unflatten_pos q.1 i) (unflatten_pos q.1 j) ≠ 0)]
 
 plato_view newton_forward.s9 := newton_forward.s8 as fun N _ _ _ _ _ _ _ _ r =>
   Prod.map id (Prod.map (vecOf (N * 3)) (vecOf (N * 3))) r
@@ -85,13 +85,15 @@ plato_approx newton_forward.s11 := newton_forward.s10 by round64
 plato_fold newton_forward.s12 := newton_forward.s11 size 3 * N
 
 plato_stage newton_forward.s13 := newton_forward.s12 by
-  simp (config := { zeta := false }) only [pt3_ne_iff, PackedArray.toReals_apply, ← dite_eq_ite]
+  simp (config := { zeta := false }) only [PackedArray.toReals_apply, sqDistRnd_pt3, ← dite_eq_ite]
 
-plato_use newton_forward.s14 := newton_forward.s13 using lj_F.s19
+plato_use newton_forward.s14 := newton_forward.s13 using lj_F.s16 by
+  intro i j hij; exact ne_of_sqdist_ne_zero (by solve_by_elim)
 
 plato_stage newton_forward.s15 := newton_forward.s14 by
   inline_let f
   simp (config := { zeta := false }) only [flatOf_flatten_unflatten3,
     Flt.add_mul_ofReal_sub (e := 11) (m := 52) (by norm_num)]
 
+#print newton_forward.s15
 #plato_report newton_forward.s15

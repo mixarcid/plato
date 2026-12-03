@@ -47,6 +47,32 @@ theorem pt3_ne_iff {x y z x' y' z' : ℝ} :
     pt3 x y z ≠ pt3 x' y' z' ↔ ¬ (x = x' ∧ y = y' ∧ z = z') := by
   refine ⟨fun h e => h (by rw [e.1, e.2.1, e.2.2]), pt3_ne⟩
 
+/-- The squared distance of two points, each operation rounded to Float64, in the order
+`(dx * dx + dy * dy) + dz * dz` with `dx = a 0 - b 0`. A cheap distinctness test: see
+`ne_of_sqdist_ne_zero`. -/
+noncomputable def sqDistRnd (a b : EuclideanSpace ℝ (Fin 3)) : ℝ :=
+  let r := Flt.rnd 11 52
+  let dx := r (a 0 - b 0)
+  let dy := r (a 1 - b 1)
+  let dz := r (a 2 - b 2)
+  r (r (r (dx * dx) + r (dy * dy)) + r (dz * dz))
+
+/-- `sqDistRnd` of points with float coordinates is the float computation. Exact. -/
+theorem sqDistRnd_pt3 (a b c a' b' c' : F64) :
+    sqDistRnd (pt3 a.toReal b.toReal c.toReal) (pt3 a'.toReal b'.toReal c'.toReal) =
+      (((a - a') * (a - a') + (b - b') * (b - b')) + (c - c') * (c - c')).toReal := by
+  simp [sqDistRnd, Flt.toReal_add, Flt.toReal_sub, Flt.toReal_mul]
+
+/-- Three float coordinates whose rounded squared distance, `(dx * dx + dy * dy) + dz * dz` with
+`dx = a - a'`, is nonzero are not all equal as reals. -/
+theorem ne_of_sqdist_ne_zero {a b c a' b' c' : F64}
+    (h : (((a - a') * (a - a') + (b - b') * (b - b')) + (c - c') * (c - c')).toReal ≠ 0) :
+    ¬ (a.toReal = a'.toReal ∧ b.toReal = b'.toReal ∧ c.toReal = c'.toReal) := by
+  rintro ⟨h1, h2, h3⟩
+  apply h
+  simp only [Flt.toReal_add, Flt.toReal_sub, Flt.toReal_mul, h1, h2, h3, sub_self,
+    Flt.rnd_zero (by norm_num : 0 < 11), mul_zero, add_zero]
+
 section Updates
 
 variable {α M : Type*} [AddCommGroup M]

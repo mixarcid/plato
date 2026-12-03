@@ -34,11 +34,12 @@ abbrev Binding := Name × Expr × Expr × Expr
 
 /-- Finds the first subterm of `e`, in pre-order and under binders, that is an instance
 `start xs` of the function `start`, with each proof argument found among the hypotheses in
-scope. Rebuilds `e` with that subterm replaced by `rep xs`. `rep` may also return a binding: its
+scope or else proven by `prove`. Rebuilds `e` with that subterm replaced by `rep xs`. `rep` may also return a binding: its
 variable, free in the replacement, is bound by a `let` before the nearest `let` whose value
 contains the call. -/
 partial def replaceCall (start : Expr) (head : Name)
-    (rep : Array Expr → MetaM (Expr × Option Binding)) (e : Expr) :
+    (rep : Array Expr → MetaM (Expr × Option Binding))
+    (prove : Expr → MetaM (Option Expr) := fun _ => pure none) (e : Expr) :
     MetaM (Option (Expr × Option Binding)) := do
   -- A pending binding may not leave the scope of a variable it mentions.
   let pass (x : Expr) (bind : Option Binding) : MetaM (Option Binding) := do
@@ -49,17 +50,17 @@ partial def replaceCall (start : Expr) (head : Name)
   match e with
   | .lam n ty b bi =>
     withLocalDecl n bi ty fun x => do
-      let some (b', bind) ← replaceCall start head rep (b.instantiate1 x) | return none
+      let some (b', bind) ← replaceCall start head rep prove (b.instantiate1 x) | return none
       return some (← mkLambdaFVars #[x] b', ← pass x bind)
   | .letE n ty v b nd =>
-    if let some (v', bind) ← replaceCall start head rep v then
+    if let some (v', bind) ← replaceCall start head rep prove v then
       match bind with
       | some (yn, y, yty, yv) =>
         return some (.letE yn yty yv (.letE n ty (v'.abstract #[y]) (b.liftLooseBVars 1 1) nd) false,
           none)
       | none => return some (.letE n ty v' b nd, none)
     withLocalDecl n .default ty fun x => do
-      let some (b', bind) ← replaceCall start head rep (b.instantiate1 x) | return none
+      let some (b', bind) ← replaceCall start head rep prove (b.instantiate1 x) | return none
       return some (.letE n ty v (b'.abstract #[x]) nd, ← pass x bind)
   | .app .. =>
     if e.getAppFn.isConstOf head then
@@ -68,11 +69,11 @@ partial def replaceCall (start : Expr) (head : Name)
     let fn := e.getAppFn
     let args := e.getAppArgs
     for i in [:args.size] do
-      if let some (a', bind) ← replaceCall start head rep args[i]! then
+      if let some (a', bind) ← replaceCall start head rep prove args[i]! then
         return some (mkAppN fn (args.set! i a'), bind)
     return none
   | .mdata d b =>
-    let some (b', bind) ← replaceCall start head rep b | return none
+    let some (b', bind) ← replaceCall start head rep prove b | return none
     return some (.mdata d b', bind)
   | _ => return none
 where
@@ -96,6 +97,9 @@ where
           let hyp ← (← getLCtx).findDeclRevM? fun d => do
             if d.isImplementationDetail then return none
             if ← isDefEq d.type ty then return some d.toExpr else return none
+          let hyp ← match hyp with
+            | some h => pure (some h)
+            | none => prove ty
           let some h := hyp | s.restore; return none
           mv'.mvarId!.assign h
       let xs ← mvs.mapM instantiateMVars
@@ -107,16 +111,30 @@ where
 /-- `plato_use NAME := PREV using C` replaces the first call in `PREV` that is an instance
 `START xs` of the start of `C`'s chain by `C xs` read through `C`'s view, with `C xs` bound by a
 `let` before the nearest enclosing `let`. Proof arguments of `START` are found among the
-hypotheses in scope. The certificate joins `C`'s chain, mapped through the context of the call;
+hypotheses in scope, or else proven by the tactic after `by`. The certificate joins `C`'s chain, mapped through the context of the call;
 its rule uses become `NAME`'s. -/
-syntax (name := platoUse) (docComment)? "plato_use " ident " := " ident " using " ident : command
+syntax (name := platoUse) (docComment)? "plato_use " ident " := " ident " using " ident
+  (" by " Lean.Parser.Tactic.tacticSeq)? : command
 
 @[command_elab platoUse]
 def elabPlatoUse : CommandElab := fun stx => do
   let name := stx[2].getId
   let prev := stx[4].getId
   let c := stx[6].getId
+  let tac? := if stx[7].getNumArgs > 0 then some stx[7][1] else none
   liftTermElabM do
+    -- Proves a proof argument of the start by the tactic, if one is given.
+    let prove (ty : Expr) : MetaM (Option Expr) := do
+      let some tac := tac? | return none
+      let s ← saveState
+      try
+        let g ← mkFreshExprMVar ty
+        let gs ← (Tactic.run g.mvarId! (Tactic.evalTactic tac)).run'
+        unless gs.isEmpty do s.restore; return none
+        let pf ← instantiateMVars g
+        if pf.hasExprMVar then s.restore; return none
+        return some pf
+      catch _ => s.restore; return none
     let info ← getConstInfoDefn prev
     let start ← certStart c
     let β' ← inferType start
@@ -132,7 +150,7 @@ def elabPlatoUse : CommandElab := fun stx => do
     let cEnd := mkApp cView (mkConst c)
     -- The context of the call, `Φ g`, and the new body.
     let res ← withLocalDecl `g .default β' fun g => do
-      let some (body', _) ← replaceCall start head (fun xs => pure (mkAppN g xs, none)) info.value
+      let some (body', _) ← replaceCall start head (fun xs => pure (mkAppN g xs, none)) prove info.value
         | throwError "plato_use: no instance of {c}'s start in {prev}"
       let Φ ← mkLambdaFVars #[g] body'
       let some (val, bind) ← replaceCall start head (fun xs => do
@@ -141,7 +159,7 @@ def elabPlatoUse : CommandElab := fun stx => do
             n.getString! == "view")
           let y := mkFVar (← mkFreshFVarId)
           let w := (← kabstract full call).instantiate1 y
-          pure (w, some (`r, y, ← inferType call, call))) info.value
+          pure (w, some (`r, y, ← inferType call, call))) prove info.value
         | throwError "plato_use: no instance of {c}'s start in {prev}"
       if bind.isSome then throwError "plato_use: the call is not inside the value of a let"
       pure (Φ, val)
