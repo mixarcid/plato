@@ -116,6 +116,54 @@ theorem accumulator_thread {M : Type*} [AddCommMonoid M] (a : M) (lo hi : ℕ) (
     | succ n ih => intro i b; rw [go, go, ih, add_assoc]
   rw [range, range, key, add_zero]
 
+/-- `range_pair`: two loops over the same indices are one loop over the pair of their states.
+Exact. -/
+theorem range_pair {S T : Type*} (lo hi : ℕ) (a : S) (b : T) (f : ℕ → S → S) (g : ℕ → T → T) :
+    (range lo hi a f, range lo hi b g) = range lo hi (a, b) (fun i p => (f i p.1, g i p.2)) := by
+  induction hi with
+  | zero => rw [range_of_le (Nat.zero_le _), range_of_le (Nat.zero_le _), range_of_le (Nat.zero_le _)]
+  | succ hi ih =>
+    by_cases h : lo ≤ hi
+    · rw [range_succ_hi h, range_succ_hi h, range_succ_hi h, ← ih]
+    · rw [range_of_le (by omega), range_of_le (by omega), range_of_le (by omega)]
+
+/-- A loop that `and`s a test into a flag is the flag and the test at every index. -/
+theorem range_and (lo hi : ℕ) (b : Bool) (q : ℕ → Bool) :
+    range lo hi b (fun j b => b && q j) = (b && decide (∀ j, lo ≤ j → j < hi → q j = true)) := by
+  induction hi with
+  | zero => rw [range_of_le (Nat.zero_le _)]; simp
+  | succ hi ih =>
+    by_cases h : lo ≤ hi
+    · rw [range_succ_hi h, ih, Bool.and_assoc]
+      congr 1
+      by_cases hq : q hi = true
+      · simp only [hq, Bool.and_true]
+        apply Bool.decide_congr
+        refine ⟨fun h1 j hj1 hj2 => ?_, fun h1 j hj1 hj2 => h1 j hj1 (by omega)⟩
+        rcases Nat.lt_succ_iff_lt_or_eq.1 hj2 with h3 | h3
+        · exact h1 j hj1 h3
+        · exact h3 ▸ hq
+      · simp only [Bool.not_eq_true] at hq
+        simp only [hq, Bool.and_false, Bool.false_eq, decide_eq_false_iff_not]
+        intro h1; have := h1 hi h (by omega); simp_all
+    · rw [range_of_le (by omega)]
+      have hv : ∀ j, lo ≤ j → j < hi + 1 → q j = true := fun j h1 h2 => absurd h2 (by omega)
+      rw [decide_eq_true hv, Bool.and_true]
+
+/-- `forall_pairs_loop`: a test over the pairs `i < j` of `Fin N` is a nested loop that `and`s
+it into a flag, inner loop from `i + 1`. Exact. -/
+theorem forall_pairs_loop (N : ℕ) (p : ℕ → ℕ → Bool) :
+    (∀ i j : Fin N, i < j → p i j = true) ↔
+      range 0 N true (fun i b => range (i + 1) N b (fun j b => b && p i j)) = true := by
+  rw [range_congr (body' := fun i b => b && decide (∀ j, i + 1 ≤ j → j < N → p i j = true))
+    (fun i b _ _ => range_and _ _ _ _), range_and, Bool.true_and, decide_eq_true_eq]
+  simp only [decide_eq_true_eq]
+  constructor
+  · intro h i _ hi j hj1 hj2
+    exact h ⟨i, hi⟩ ⟨j, hj2⟩ (Fin.mk_lt_mk.2 (by omega))
+  · intro h i j hij
+    exact h i (Nat.zero_le _) i.2 j (by have := Fin.lt_def.1 hij; omega) j.2
+
 /-- Runs `body` for `i = lo, lo+1, …, hi-1` as `UInt64` values, threading a state. Defined
 through `range` on the natural-number values, so no counter ever wraps. -/
 def rangeU64 (lo hi : UInt64) (init : S) (body : UInt64 → S → S) : S :=
