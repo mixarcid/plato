@@ -34,6 +34,19 @@ def gen_lj_u(path, n=2000, seed=2):
     eps = [r.uniform(0.5, 1.5) for _ in range(n * n)]
     write_f64s(path, [float(n)] + sig + eps + pos)
 
+def gen_traj(path, n=500, steps=50, dt=0.001, seed=3):
+    """n, steps, dt, σ (n×n), ε (n×n), positions (3n) on a jittered lattice, small velocities."""
+    r = random.Random(seed)
+    side = int(round(n ** (1 / 3))) + 1
+    pos = []
+    for i in range(n):
+        a, b, c = i % side, (i // side) % side, i // (side * side)
+        pos += [1.1 * a + r.uniform(-0.05, 0.05), 1.1 * b + r.uniform(-0.05, 0.05), 1.1 * c + r.uniform(-0.05, 0.05)]
+    sig = [r.uniform(0.95, 1.05) for _ in range(n * n)]
+    eps = [r.uniform(0.5, 1.5) for _ in range(n * n)]
+    vel = [r.uniform(-0.1, 0.1) for _ in range(3 * n)]
+    write_f64s(path, [float(n), float(steps), dt] + sig + eps + pos + vel)
+
 # Each target: README label, input generator, Rust driver, Plato result driver, repetitions, and the
 # compiled Lean definition with its module, whose trust report gives the approximations.
 # The Plato result driver computes the results through the compiled Lean function and prints the
@@ -43,7 +56,7 @@ TARGETS = [
     ("`lj_pair_U`", gen_pair, "lj_pair_u", "plato_lj_pair_u", 4000, "lj_pair_U", "lj_pair_U_compiled"),
     ("`lj_U`", gen_lj_u, "lj_u", "plato_lj_u", 20, "lj_U", "lj_U_compiled"),
     ("`lj_F`", gen_lj_u, "lj_f", "plato_lj_f", 20, "lj_F", "lj_F_compiled"),
-    ("trajectory", None, None, None, 0, None, None),
+    ("trajectory", gen_traj, "trajectory", "plato_trajectory", 5, "newton_forward", "newton_forward_compiled"),
     ("fast CPU", None, None, None, 0, None, None),
     ("GPU", None, None, None, 0, None, None),
 ]

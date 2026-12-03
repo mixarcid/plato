@@ -63,6 +63,30 @@ theorem toReal_of_decode {x : Flt e m} {s : Bool} {M : ℕ} {E : ℤ} (h : x.dec
     x.toReal = (if s then -1 else 1) * M * (2 : ℝ) ^ E := by
   simp [toReal, h]
 
+/-- Whether a pattern reads as a positive real: a finite, positive, nonzero pattern. Computable. -/
+def isPos (x : Flt e m) : Bool :=
+  match x.decode with
+  | some (false, M, _) => decide (0 < M)
+  | _ => false
+
+/-- A pattern reads as a positive real exactly when `isPos` says so. -/
+theorem toReal_pos_iff (x : Flt e m) : 0 < x.toReal ↔ x.isPos = true := by
+  unfold toReal isPos
+  rcases x.decode with _ | ⟨_ | _, M, E⟩
+  · simp
+  · have h2 : (0 : ℝ) < 2 ^ E := zpow_pos two_pos E
+    simp only [Bool.false_eq_true, ↓reduceIte, one_mul, decide_eq_true_eq]
+    constructor
+    · intro h; by_contra h0; simp only [not_lt, nonpos_iff_eq_zero] at h0; simp [h0] at h
+    · intro h; exact mul_pos (by exact_mod_cast h) h2
+  · have h2 : (0 : ℝ) < 2 ^ E := zpow_pos two_pos E
+    simp only [↓reduceIte, neg_mul, one_mul, Left.neg_pos_iff, Bool.false_eq_true, iff_false, not_lt]
+    exact mul_nonneg (by positivity) h2.le
+
+/-- `0 < x.toReal` decided through `isPos`, so that it is computable. -/
+instance (priority := high) (x : Flt e m) : Decidable (0 < x.toReal) :=
+  decidable_of_iff _ (toReal_pos_iff x).symm
+
 /-- The finite patterns. -/
 def finites : Finset (Flt e m) := Finset.univ.filter IsFinite
 

@@ -44,3 +44,8 @@ lean_lib PlatoRuntime where
 @[default_target] lean_exe plato_lj_f where
   srcDir := "examples/bench"
   root := `LjF
+
+/-- Benchmark driver for the trajectory, `newton_forward`, run by `scripts/bench.sh`. -/
+@[default_target] lean_exe plato_trajectory where
+  srcDir := "examples/bench"
+  root := `Trajectory

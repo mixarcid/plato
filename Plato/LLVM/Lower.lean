@@ -400,6 +400,14 @@ def mkProj (fst : Bool) (x : Expr) : MetaM Expr := do
   let .const ``Prod us := ty.getAppFn | throwError "plato_lower: not a pair:{indentExpr x}"
   return mkApp3 (.const (if fst then ``Prod.fst else ``Prod.snd) us) (ty.getArg! 0) (ty.getArg! 1) x
 
+/-- `projReduce` at every projection of `e`. -/
+partial def reduceProjs (e : Expr) : Expr :=
+  e.replace fun t =>
+    if t.isAppOfArity ``Prod.fst 3 || t.isAppOfArity ``Prod.snd 3 then
+      let t' := projReduce t
+      if t' == t then none else some (reduceProjs t')
+    else none
+
 /-- The leaves of a loop state `s`: its components through nested pairs, each with its LLVM type,
 or `none` for a written buffer. -/
 partial def stateLeaves (s : Expr) : MetaM (Array (Expr × Option Ty)) := do
@@ -1121,7 +1129,7 @@ def elabPlatoLower : CommandElab := fun stx => do
       let read ← withLocalDecl `r .default (optE resultT) fun r => do
         let blks := s1.retOuts.map fun k => kn.outs[k]!.blk
         let (v, _) ← readValue blks r (← inferType kn.body) 0
-        mkLambdaFVars #[r] (kn.readBack.beta #[v])
+        mkLambdaFVars #[r] (reduceProjs (kn.readBack.beta #[v]))
       let resTy ← inferType (kn.readBack.beta #[kn.body])
       -- `PREV xs = NAME xs`, from `read (some (…)) = PREV xs` by definition.
       let cg := mkAppN (mkConst ``congrArg [1, ← getLevel resTy]) #[optE resultT, resTy, runE, ret,

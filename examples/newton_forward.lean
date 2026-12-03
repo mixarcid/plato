@@ -121,5 +121,31 @@ plato_stage newton_forward.s22 := newton_forward.s21 by
   float_lets
   bind_loops
 
-#print newton_forward.s22
-#plato_report newton_forward.s22
+plato_lower newton_forward.s23 := newton_forward.s22 as "newton_forward"
+
+/-- The compiled trajectory: `newton_forward.s0`'s certificate down to the native code. -/
+plato_native newton_forward_compiled := newton_forward.s23
+
+#print newton_forward.s23
+#plato_report newton_forward_compiled
+
+/-- Two atoms, one step of `dt = 0.5` from rest: whether they stayed apart, then the positions and
+velocities. The velocities are half the forces of `lj_F.test`, and the positions move by half the
+velocities. -/
+def newton_forward.test : Option (Bool × List Float × List Float) := do
+  let σ ← PackedArray.ofBytes? (2 * 2) (lj_F.bytesOf [1, 1, 1, 1])
+  let ε ← PackedArray.ofBytes? (2 * 2) (lj_F.bytesOf [1, 1, 1, 1])
+  let pos ← PackedArray.ofBytes? (3 * 2) (lj_F.bytesOf [0, 0, 0, 1.1, 0.2, -0.3])
+  let vel ← PackedArray.ofBytes? (3 * 2) (lj_F.bytesOf [0, 0, 0, 0, 0, 0])
+  let dt : F64 := F64.ofUInt64 (0.5 : Float).toBits
+  if hdt : 0 < dt.toReal then
+    let (ok, x, u) := newton_forward_compiled 2 (by norm_num) σ ε pos vel 1 (by norm_num) dt hdt
+    let vals (a : F64Array (3 * 2)) := (List.range 6).map fun k => Float.ofBits (a.get k).toUInt64
+    return (ok, vals x, vals u)
+  else none
+
+/-- info: some (true,
+ [0.345500, 0.062818, -0.094227, 0.754500, 0.137182, -0.205773],
+ [0.690999, 0.125636, -0.188454, -0.690999, -0.125636, 0.188454]) -/
+#guard_msgs in
+#eval newton_forward.test
