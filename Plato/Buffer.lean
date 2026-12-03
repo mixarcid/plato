@@ -302,6 +302,22 @@ theorem set_set_comm (x : PackedArray α n) {k k' : ℕ} (y z : α) (h : k ≠ k
     rw [Nat.mul_succ] at this
     exact this
 
+/-- Arrays with the same elements are equal. -/
+theorem ext {x y : PackedArray α n} (h : ∀ k < n, x.get k = y.get k) : x = y := by
+  apply Subtype.ext
+  apply ByteArray.ext_byteAt (by simp)
+  intro j
+  by_cases hj : j < Storable.size α * n
+  · have hs : 0 < Storable.size α := Nat.pos_of_ne_zero fun h0 => by simp [h0] at hj
+    have hk : j / Storable.size α < n := (Nat.div_lt_iff_lt_mul hs).2 (by rwa [mul_comm])
+    have h1 := congrArg Storable.encode (h _ hk)
+    unfold get ByteArray.read at h1
+    rw [Storable.encode_decode, Storable.encode_decode] at h1
+    have h2 := congrArg (fun v => v[j % Storable.size α]'(Nat.mod_lt _ hs)) h1
+    simp only [ByteArray.readBytes, Vector.getElem_ofFn] at h2
+    rwa [Nat.div_add_mod] at h2
+  · simp [ByteArray.byteAt, x.2, y.2, hj]
+
 /-- The array of zero bytes. -/
 def zero (α : Type) [Storable α] (n : ℕ) : PackedArray α n := ⟨ByteArray.zeros (Storable.size α * n), by simp⟩
 

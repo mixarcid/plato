@@ -19,6 +19,7 @@ import Plato.Limit
 import Plato.Use
 import Plato.Flag
 import Plato.Fuse
+import Plato.Reuse
 import Plato.Fold
 import Plato.Report
 import Plato.LLVM.Lower

@@ -14,6 +14,7 @@ import PlatoTests.Bounds
 import PlatoTests.ToMem
 import PlatoTests.ToU64
 import PlatoTests.Promote
+import PlatoTests.Reuse
 import PlatoTests.Report
 import PlatoTests.TimeStep
 import PlatoTests.Use

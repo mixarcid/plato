@@ -111,5 +111,7 @@ plato_stage newton_forward.s18 := newton_forward.s17 by
   float_lets
   cse_lets
 
-#print newton_forward.s18
-#plato_report newton_forward.s18
+plato_stage newton_forward.s19 := newton_forward.s18 by reuse_buffer
+
+#print newton_forward.s19
+#plato_report newton_forward.s19
