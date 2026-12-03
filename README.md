@@ -25,9 +25,9 @@ Each target runs on the same generated inputs in Plato and in Rust. Times are th
 
 | Target | Compiles | Approximations | Plato | Rust | Ratio | Results agree |
 |---|---|---|---|---|---|---|
-| `lj_pair_U` | yes | Round64 ×16 | 2.5 ns | 2.3 ns | 1.07 | bit for bit |
-| `lj_U` | yes | Round64 ×17 | 2.61 ms | 2.63 ms | 0.99 | bit for bit |
-| `lj_F` | yes | Round64 ×27 | 4.82 ms | 4.74 ms | 1.02 | bit for bit |
-| trajectory | no |  |  |  |  |  |
+| `lj_pair_U` | yes | Round64 ×16 | 2.4 ns | 2.3 ns | 1.07 | bit for bit |
+| `lj_U` | yes | Round64 ×17 | 2.67 ms | 2.64 ms | 1.01 | bit for bit |
+| `lj_F` | yes | Round64 ×27 | 4.77 ms | 4.82 ms | 0.99 | bit for bit |
+| trajectory | yes | Limit ×2, Round64 ×32 | 16.63 ms | 16.04 ms | 1.04 | bit for bit |
 | fast CPU | no |  |  |  |  |  |
 | GPU | no |  |  |  |  |  |
