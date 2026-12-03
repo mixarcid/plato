@@ -158,7 +158,7 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 **Finish**
 - [x] Rust baseline with the same operation order
 - [x] Results agree bit for bit; benchmark within 10% of Rust
-- [ ] `docs/TRACE_newton_forward.md` from the real stages
+- [x] `docs/TRACE_newton_forward.md` from the real stages
 
 ## Rung 4b: trajectory harness
 
