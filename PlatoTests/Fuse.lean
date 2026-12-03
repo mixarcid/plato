@@ -28,6 +28,17 @@ plato_stage floatTest2.s1 := floatTest2.s0 by float_lets
 /-- The `let` leaves the projection and then the outer `let`'s value. -/
 example : floatTest2.s1 = fun x => let y := x + 1; let m := (y, y * x).1; (m + 1, x) := rfl
 
+plato_start bindTest.s0 := fun (n : ℕ) =>
+  (Loop.range 0 n (Loop.range 0 n 0 (fun i a => a + i), 1) (fun i p => (p.1 + i, p.2 * i))).1 + 1
+
+plato_stage bindTest.s1 := bindTest.s0 by bind_loops
+
+/-- Each nested loop gets a `let`, the inner one first. -/
+example : bindTest.s1 = fun n =>
+    let w := Loop.range 0 n 0 (fun i a => a + i)
+    let w_1 := Loop.range 0 n (w, 1) (fun i p => (p.1 + i, p.2 * i))
+    w_1.1 + 1 := rfl
+
 plato_start cseTest.s0 := fun (x : ℕ) => ((let y := x + 1; (x + 1) * y), x)
 
 plato_stage cseTest.s1 := cseTest.s0 by cse_lets
@@ -52,6 +63,9 @@ run_meta do
   let f2 ← getConstInfoDefn ``floatTest2.s1
   unless f2.value.bindingBody!.letValue!.isAppOf ``HAdd.hAdd do
     throwError "float_lets did not move the let out of the projection"
+  let b ← getConstInfoDefn ``bindTest.s1
+  unless b.value.bindingBody!.isLet && b.value.bindingBody!.letBody!.isLet do
+    throwError "bind_loops did not bind both loops"
   let c ← getConstInfoDefn ``cseTest.s1
   let adds := countAdds c.value
   unless adds == 1 do throwError "cse_lets left {adds} additions"

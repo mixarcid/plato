@@ -3,8 +3,8 @@ import Plato.Loop
 /-!
 Loop fusion and the let rearrangements around it: the conv tactics `float_lets`, which moves a
 `let` out of a pair, `loop_fuse`, which joins two independent loops over the same indices into
-one loop over the pair of their states, and `cse_lets`, which replaces a recomputed value by the
-`let` in scope that already holds it. See `loop_fuse` in `docs/TRANSFORMATIONS.md`.
+one loop over the pair of their states, `cse_lets`, which replaces a recomputed value by the
+`let` in scope that already holds it, and `bind_loops`, which gives each nested loop a `let`. See `loop_fuse` in `docs/TRANSFORMATIONS.md`.
 -/
 
 namespace Plato
@@ -167,6 +167,61 @@ def evalCseLets : Tactic := fun _ => do
   let lhs ← instantiateMVars (← Conv.getLhs)
   let lhs' ← cseIn #[] lhs
   if lhs' == lhs then throwError "cse_lets: nothing to do"
+  Conv.changeLhs lhs'
+
+/-- The loop to bind first in `e`: a `Loop.rangeU64` or `Loop.range` subterm outside any `fun`,
+other than `e` itself when `top`; of nested ones, the innermost. -/
+partial def innerLoop (e : Expr) (top : Bool := true) : Option Expr :=
+  let isLoop := e.isAppOfArity ``Loop.rangeU64 5 || e.isAppOfArity ``Loop.range 5
+  if isLoop && !top then
+    -- A loop in its bounds or initial state comes first.
+    (e.getAppArgs.extract 1 4).findSome? (innerLoop · false) <|> some e
+  else match e with
+    | .app f a => innerLoop f false <|> innerLoop a false
+    | .mdata _ b => innerLoop b top
+    | _ => none
+
+/-- `bind_loops` binds each loop that is part of a `let` value or of a region's final value,
+rather than the whole of it, by a `let` just before, innermost first, also inside loop bodies:
+`let x := f (range lo hi s g); b` becomes `let w := range lo hi s g; let x := f w; b`. Exact,
+by definition. -/
+syntax (name := bindLoops) "bind_loops" : conv
+
+/-- The work of `bind_loops` on a region `e`: `let`s ending in a value. -/
+partial def bindLoopsIn (e : Expr) : MetaM Expr := do
+  let bind (L : Expr) (rest : Expr → Expr) : MetaM Expr := do
+    withLetDecl `w (← inferType L) (← loopBodies L) fun w => do
+      let e' ← bindLoopsIn (rest w)
+      mkLetFVars #[w] e' (usedLetOnly := false)
+  match e with
+  | .letE n ty v b nd =>
+    if let some L := innerLoop v then
+      return ← bind L fun w => .letE n ty (v.replace fun t => if t == L then some w else none) b nd
+    let v ← loopBodies v
+    withLetDecl n ty v fun x => do
+      let r ← mkLetFVars #[x] (← bindLoopsIn (b.instantiate1 x)) (usedLetOnly := false)
+      match r with
+      | .letE n ty v b _ => return .letE n ty v b nd
+      | r => return r
+  | .mdata _ b => bindLoopsIn b
+  | _ =>
+    if let some L := innerLoop e then
+      return ← bind L fun w => e.replace fun t => if t == L then some w else none
+    loopBodies e
+where
+  /-- `bind_loops` inside the body of `e` if it is a loop. -/
+  loopBodies (e : Expr) : MetaM Expr := do
+    unless e.isAppOfArity ``Loop.rangeU64 5 || e.isAppOfArity ``Loop.range 5 do return e
+    let .lam ni ti (.lam ns ts body bs) bi := e.appArg! | return e
+    let f ← withLocalDecl ni bi ti fun i => withLocalDecl ns bs (ts.instantiate1 i) fun st => do
+      mkLambdaFVars #[i, st] (← bindLoopsIn (body.instantiateRev #[i, st]))
+    return mkApp e.appFn! f
+
+@[tactic bindLoops]
+def evalBindLoops : Tactic := fun _ => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  let lhs' ← bindLoopsIn lhs
+  if lhs' == lhs then throwError "bind_loops: nothing to do"
   Conv.changeLhs lhs'
 
 end Plato

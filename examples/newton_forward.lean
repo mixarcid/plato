@@ -117,5 +117,9 @@ plato_stage newton_forward.s20 := newton_forward.s19 by fn_to_mem
 
 plato_stage newton_forward.s21 := newton_forward.s20 by nat_to_u64
 
-#print newton_forward.s21
-#plato_report newton_forward.s21
+plato_stage newton_forward.s22 := newton_forward.s21 by
+  float_lets
+  bind_loops
+
+#print newton_forward.s22
+#plato_report newton_forward.s22
