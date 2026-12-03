@@ -113,5 +113,7 @@ plato_stage newton_forward.s18 := newton_forward.s17 by
 
 plato_stage newton_forward.s19 := newton_forward.s18 by reuse_buffer
 
-#print newton_forward.s19
-#plato_report newton_forward.s19
+plato_stage newton_forward.s20 := newton_forward.s19 by fn_to_mem
+
+#print newton_forward.s20
+#plato_report newton_forward.s20
