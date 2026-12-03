@@ -164,6 +164,47 @@ theorem forall_pairs_loop (N : ℕ) (p : ℕ → ℕ → Bool) :
   · intro h i j hij
     exact h i (Nat.zero_le _) i.2 j (by have := Fin.lt_def.1 hij; omega) j.2
 
+/-- `guard_flag`: a loop that stops stepping once a test fails, `if P s then (ok, f s) else
+(false, s)`, and the loop that keeps stepping and `and`s the test into the flag, `(ok && P s, f s)`,
+end with the same flag, and with the same state when the flag is true. -/
+theorem range_guard_flag (lo hi : ℕ) (b : Bool) (s : S) (P : S → Bool)
+    [d : ∀ x : S, Decidable (P x = true)] (f : ℕ → S → S) :
+    (range lo hi (b, s) (fun i q => if P q.2 = true then (q.1, f i q.2) else (false, q.2))).1 =
+        (range lo hi (b, s) (fun i q => (q.1 && P q.2, f i q.2))).1 ∧
+      ((range lo hi (b, s) (fun i q => (q.1 && P q.2, f i q.2))).1 = true →
+        range lo hi (b, s) (fun i q => if P q.2 = true then (q.1, f i q.2) else (false, q.2)) =
+          range lo hi (b, s) (fun i q => (q.1 && P q.2, f i q.2))) := by
+  induction hi with
+  | zero => simp only [range_of_le (Nat.zero_le _), implies_true, and_self]
+  | succ hi ih =>
+    by_cases h : lo ≤ hi
+    · rw [range_succ_hi h, range_succ_hi h]
+      obtain ⟨h1, h2⟩ := ih
+      generalize range lo hi _ _ = a at h1 h2 ⊢
+      generalize range lo hi _ _ = c at h1 h2 ⊢
+      by_cases hc : c.1 = true
+      · obtain rfl := h2 hc
+        by_cases hp : P a.2 = true
+        · simp [hp]
+        · simp [hp, hc]
+      · have ha : a.1 = false := by simpa [hc] using h1
+        constructor
+        · split <;> simp [ha, hc]
+        · simp [hc]
+    · rw [range_of_le (by omega), range_of_le (by omega)]
+      exact ⟨rfl, fun _ => rfl⟩
+
+/-- A view that ignores the state when the flag is false reads the two loops of
+`range_guard_flag` alike. -/
+theorem view_guard_flag {T : Type*} (V : Bool × S → T) (hV : ∀ s s', V (false, s) = V (false, s'))
+    {A B : Bool × S} (h : A.1 = B.1 ∧ (B.1 = true → A = B)) : V A = V B := by
+  obtain ⟨a, x⟩ := A
+  obtain ⟨c, y⟩ := B
+  obtain ⟨h1, h2⟩ := h
+  cases c
+  · simp only at h1; subst h1; exact hV x y
+  · exact congrArg V (h2 rfl)
+
 /-- Runs `body` for `i = lo, lo+1, …, hi-1` as `UInt64` values, threading a state. Defined
 through `range` on the natural-number values, so no counter ever wraps. -/
 def rangeU64 (lo hi : UInt64) (init : S) (body : UInt64 → S → S) : S :=
@@ -239,6 +280,30 @@ simproc_decl sumToLoop (Finset.sum _ _) := fun e => do
       mkAppOptM ``Loop.filtered_sum_to_bounds #[M, inst, N, i, g]
   let some (_, _, rhs) := (← inferType pf).eq? | return .continue
   return .visit { expr := ← Core.betaReduce rhs, proof? := ← mkExpectedTypeHint pf (← mkEq e rhs) }
+
+/-- `forall_pairs_loop` as a simproc: a test `∀ i j : Fin N, i < j → t = true` whose term uses
+its indices only as `↑i`, `↑j` becomes a nested loop that `and`s `t` into a flag. Exact. -/
+simproc_decl forallPairsToLoop (∀ _ _, _ < _ → _ = true) := fun e => do
+  let .forallE n₁ ι (.forallE n₂ ι' (.forallE _ lt (.app (.app (.app (.const ``Eq _) _) t) tr) _) _) _ := e
+    | return .continue
+  unless tr.isConstOf ``Bool.true && ι == ι' do return .continue
+  let_expr Fin N := ι | return .continue
+  -- `t` sits under the binder of the hypothesis `i < j`, which it may not use.
+  unless lt.isAppOf ``LT.lt && !t.hasLooseBVar 0 do return .continue
+  let t := t.lowerLooseBVars 1 1
+  let p? ← withLocalDecl n₁ .default ι fun x => withLocalDecl n₂ .default ι fun y =>
+    withLocalDecl `k .default (mkConst ``Nat) fun k => withLocalDecl `l .default (mkConst ``Nat) fun l => do
+      let t := t.instantiateRev #[x, y]
+      let some t := abstractFinVal t x k | return none
+      let some t := abstractFinVal t y l | return none
+      return some (← mkLambdaFVars #[k, l] t)
+  let some p := p? | return .continue
+  let pf ← mkAppM ``Loop.forall_pairs_loop #[N, p]
+  let some (_, rhs) := (← inferType pf).iff? | return .continue
+  let rhs ← Core.betaReduce rhs
+  let eqTy ← mkEq e rhs
+  unless ← isDefEq (← inferType pf) (← mkAppM ``Iff #[e, rhs]) do return .continue
+  return .visit { expr := rhs, proof? := ← mkExpectedTypeHint (← mkAppM ``propext #[pf]) eqTy }
 
 /-- Whether `e` is a value of a real or float type. -/
 def isNumValue (e : Expr) : MetaM Bool := do

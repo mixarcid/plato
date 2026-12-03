@@ -17,6 +17,7 @@ import Plato.Session
 import Plato.Round
 import Plato.Limit
 import Plato.Use
+import Plato.Flag
 import Plato.Fold
 import Plato.Report
 import Plato.LLVM.Lower

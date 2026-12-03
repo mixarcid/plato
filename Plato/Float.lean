@@ -388,6 +388,11 @@ theorem isFinite_mul (he : 0 < e) (a b : Flt e m) : (a * b).IsFinite :=
 theorem isFinite_div (he : 0 < e) (a b : Flt e m) : (a / b).IsFinite :=
   isFinite_signZero he (a.toReal / b.toReal) _ (a.toReal / b.toReal)
 
+/-- A float sum reads as nonzero exactly when `une` with +0 holds. -/
+theorem toReal_add_ne_zero_iff (he : 0 < e) (a b : Flt e m) :
+    (a + b).toReal ≠ 0 ↔ une (a + b) (zero false) = true :=
+  (une_zero_iff he (isFinite_add he a b)).symm
+
 end Flt
 
 /-- An `F64` from its bits as a `UInt64`, the form used by memory and by Lean's `Float.toBits`. -/
