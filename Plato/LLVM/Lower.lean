@@ -1,5 +1,7 @@
 import Plato.Session
 import Plato.ToU64
+import Plato.ToMem
+import Plato.Fuse
 import Plato.LLVM.Exec
 import Plato.LLVM.Print
 import PlatoRuntime
@@ -51,6 +53,11 @@ and the buffer's size `n`. -/
 theorem store_bound {A : UInt64} {a n : ℕ} {m : ByteArray} (ha : a = A.toNat) (h : a + 8 ≤ n)
     (hs : m.size = n) : A.toNat + 8 ≤ m.size :=
   ha ▸ hs ▸ h
+
+/-- The Boolean result of a call, or `false` if it got stuck. -/
+def resultI1 : Option Result → Bool
+  | some (some (.i1 b), _) => b
+  | _ => false
 
 /-- Block `k` of a call's final memory, or the empty buffer if it got stuck. -/
 def resultBuf (k : Nat) : Option Result → ByteArray
@@ -140,7 +147,11 @@ def phisEqE (args : Expr) (prev : Nat) (regs phis vs : Expr) : Expr :=
 def tyOf (t : Expr) : MetaM Ty := do
   if ← isDefEq t (mkConst ``F64) then return .f64
   if ← isDefEq t (mkConst ``UInt64) then return .i64
+  if ← isDefEq t (mkConst ``Bool) then return .i1
   throwError "plato_lower: no LLVM type for{indentExpr t}"
+
+/-- Whether a Base type has an LLVM type. -/
+def hasLLVMTy (t : Expr) : MetaM Bool := return (← observing? (tyOf t)).isSome
 
 /-- `2 ^ 64`. -/
 def twoPow64 : MetaM Expr := mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 64]
@@ -161,15 +172,21 @@ structure Buf where
   arg : Nat
   deriving Inhabited
 
+/-- A written buffer: its initial value, memory block and argument index. -/
+structure Out where
+  init : Expr
+  blk : Nat
+  arg : Nat
+  deriving Inhabited
+
 /-- What the translator reads. -/
 structure Ctx where
   /-- The Base terms passed as arguments, with their operands. -/
   argOps : Array (Expr × Operand)
   /-- Each array input, with its buffer, memory block and argument index. -/
   bufs : Array Buf
-  /-- The written buffer, if any: its initial value, memory block and argument index. It is the
-  last block. -/
-  out : Option (Expr × Nat × Nat) := none
+  /-- The written buffers, the blocks after the inputs'. -/
+  outs : Array Out := #[]
   /-- `UInt64` terms `A` with a natural-number value `a` and a proof of `a = A.toNat`. -/
   natVals : Array (Expr × Expr × Expr)
   /-- Proof pass only: the call. -/
@@ -188,8 +205,10 @@ structure LoopInfo where
   B : Nat
   X : Nat
   P : Nat
-  /-- Whether the state holds the written buffer, kept in memory rather than in a register. -/
-  hasBuf : Bool := false
+  /-- For each buffer component of the state, kept in memory rather than in a register, the
+  written buffer it is; and the written buffers' values before the loop. -/
+  bufKs : Array Nat := #[]
+  outerOuts : Array Expr := #[]
   /-- The counter and comparison registers, and a register and type for each scalar component of
   the state. -/
   ri : Nat
@@ -205,6 +224,9 @@ structure LoopInfo where
   /-- The counter and state variables of the body. -/
   counter : Expr
   state : Expr
+  /-- Proof pass: the proof, made at the latch, that the new state's buffer components have
+  their buffers' initial sizes. -/
+  stepSizes : Expr := default
   /-- Proof pass: the loop's `asg`, its body, the body's start state, and the latch goal. -/
   asg : Expr := default
   body : Expr := default
@@ -233,11 +255,15 @@ structure LState where
   /-- Proof pass: each instruction's value and the proof of its evaluation. -/
   vals : Array Expr := #[]
   pfs : Array Expr := #[]
-  /-- The written buffer's current value. -/
-  curOut : Expr := default
-  /-- Proof pass: each loop state holding the written buffer, with its hypothesis that the
-  buffer keeps its initial size. -/
+  /-- Each written buffer's current value. -/
+  curOuts : Array Expr := #[]
+  /-- Proof pass: values of written buffers, each with a proof that it has its buffer's initial
+  size: loop states, by hypothesis, and loop results, by `rangeU64_inv`. -/
   sizeHyps : Array (Expr × Expr) := #[]
+  /-- When the region returns: the call's result `(v?, mem)`, and for each buffer component of
+  the returned value, the written buffer holding it. -/
+  retE : Expr := default
+  retOuts : Array Nat := #[]
   /-- Proof pass: the registers and memory on entry to the current block, the memory after the
   instructions emitted so far, the region's start state, and a proof of
   `Exec start ⟨cur, prev, curRegs, curMem⟩`. -/
@@ -269,11 +295,29 @@ def regsNow : LowerM Expr := do
     regs := setE regs s.insts[k]!.1 s.vals[k]!
   return regs
 
-/-- The memory: the input buffers, then the written buffer holding `o`, if there is one. -/
-def memWith (o : Expr) : LowerM Expr := do
+/-- The memory: the input buffers, then the written buffers holding `cur`. -/
+def memWith (cur : Array Expr) : LowerM Expr := do
   let ins := (← read).bufs.toList.map (·.buf)
-  let outs := if (← read).out.isSome then [o] else []
-  mkListLit (mkConst ``ByteArray) (ins ++ outs)
+  mkListLit (mkConst ``ByteArray) (ins ++ cur.toList)
+
+/-- `p₁ ∧ … ∧ pₙ`, or `True`. -/
+def mkConj : List Expr → Expr
+  | [] => mkConst ``True
+  | [p] => p
+  | p :: ps => mkApp2 (mkConst ``And) p (mkConj ps)
+
+/-- The proof of `mkConj ps` from proofs of each. -/
+def conjIntro : List (Expr × Expr) → Expr
+  | [] => mkConst ``True.intro
+  | [(_, h)] => h
+  | (p, h) :: rest => mkApp4 (mkConst ``And.intro) p (mkConj (rest.map (·.1))) h (conjIntro rest)
+
+/-- Proofs of each of `ps` from a proof `h` of `mkConj ps`. -/
+def conjProjs (h : Expr) : List Expr → List Expr
+  | [] => []
+  | [_] => [h]
+  | p :: ps =>
+    mkApp3 (mkConst ``And.left) p (mkConj ps) h :: conjProjs (mkApp3 (mkConst ``And.right) p (mkConj ps) h) ps
 
 /-- Starts a block's proof state with registers `regs` and memory `mem`. -/
 def enterMem (regs mem : Expr) : LowerM Unit :=
@@ -350,73 +394,44 @@ partial def projReduce (e : Expr) : Expr :=
       else mkApp e.appFn! x
     else e
 
-/-- The projections around a term, innermost first (`true` for `Prod.fst`), and the term inside. -/
-partial def projPath (e : Expr) : Array Bool × Expr :=
-  if e.isAppOfArity ``Prod.fst 3 || e.isAppOfArity ``Prod.snd 3 then
-    let (p, b) := projPath e.appArg!
-    (p.push (e.isAppOf ``Prod.fst), b)
-  else (#[], e)
-
-/-- Applies projections, innermost first. -/
-def applyPath (path : Array Bool) (e : Expr) : MetaM Expr :=
-  path.foldlM (fun x fst => mkAppM (if fst then ``Prod.fst else ``Prod.snd) #[x]) e
+/-- `x.1` or `x.2`, with the type arguments read off `x`'s type, as `canonProj` writes them. -/
+def mkProj (fst : Bool) (x : Expr) : MetaM Expr := do
+  let ty ← whnfR (← inferType x)
+  let .const ``Prod us := ty.getAppFn | throwError "plato_lower: not a pair:{indentExpr x}"
+  return mkApp3 (.const (if fst then ``Prod.fst else ``Prod.snd) us) (ty.getArg! 0) (ty.getArg! 1) x
 
 /-- The leaves of a loop state `s`: its components through nested pairs, each with its LLVM type,
-or `none` for the written buffer. -/
+or `none` for a written buffer. -/
 partial def stateLeaves (s : Expr) : MetaM (Array (Expr × Option Ty)) := do
   let ty ← whnfR (← inferType s)
   if ty.isConstOf ``ByteArray then return #[(s, none)]
   if ty.isAppOfArity ``Prod 2 then
-    return (← stateLeaves (← mkAppM ``Prod.fst #[s])) ++ (← stateLeaves (← mkAppM ``Prod.snd #[s]))
+    return (← stateLeaves (← mkProj true s)) ++ (← stateLeaves (← mkProj false s))
   return #[(s, some (← tyOf ty))]
 
-/-- Proof pass: the proof that the written buffer `b`, a Base term, has its initial size. A loop
-state has it by hypothesis, a store keeps the size, and a loop keeps it by `rangeU64_inv`. -/
-partial def sizeProof (b : Expr) : LowerM Expr := do
-  let some (I, _, _) := (← read).out | throwError "plato_lower: no written buffer"
+/-- The buffer leaves of a loop state. -/
+def bufLeaves (s : Expr) : MetaM (Array Expr) :=
+  return (← stateLeaves s).filterMap fun (l, t?) => if t?.isNone then some l else none
+
+/-- Proof pass: the proof that `b`, a value of the written buffer starting as `I`, has the size of
+`I`. A value with a recorded proof has it; a store keeps the size. -/
+partial def sizeProof (I b : Expr) : LowerM Expr := do
   let size (t : Expr) := mkApp (mkConst ``ByteArray.size) t
   let b := projReduce b
   if b == I then return mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Nat) (size I)
   if let some (_, h) := (← get).sizeHyps.find? (·.1 == b) then return h
   match b with
-  | .letE _ _ v body _ => sizeProof (body.instantiate1 v)
-  | .mdata _ e => sizeProof e
+  | .letE _ _ v body _ => sizeProof I (body.instantiate1 v)
+  | .mdata _ e => sizeProof I e
   | _ =>
-    -- A component of a loop's tuple state: the loop keeps its size by `rangeU64_inv`.
-    let (path, base) := projPath b
-    if !path.isEmpty && base.isAppOfArity ``Loop.rangeU64 5 then
-      let #[S, lo, hi, init, body] := base.getAppArgs | unreachable!
-      let P ← withLocalDecl `s .default S fun s => do
-        mkLambdaFVars #[s] (eqE (mkConst ``Nat) (size (← applyPath path s)) (size I))
-      let h0 ← sizeProof (← applyPath path init)
-      let h ← withLocalDecl `i .default (mkConst ``UInt64) fun i =>
-        withLocalDecl `s .default S fun s => withLocalDecl `hs .default (P.beta #[s]) fun hs => do
-          let ps ← applyPath path s
-          modify fun st => { st with sizeHyps := st.sizeHyps.push (ps, hs) }
-          let p ← sizeProof (← applyPath path (body.beta #[i, s]))
-          modify fun st => { st with sizeHyps := st.sizeHyps.pop }
-          mkLambdaFVars #[i, s, hs] p
-      return mkAppN (mkConst ``Loop.rangeU64_inv [0]) #[S, P, lo, hi, init, body, h0, h]
     if b.isAppOfArity ``ByteArray.store 5 then
       let #[α, inst, b', A, x] := b.getAppArgs | unreachable!
       let p := mkApp5 (mkConst ``ByteArray.size_store) α inst b' A x
-      return natTrans (size b) (size b') (size I) p (← sizeProof b')
-    if b.isAppOfArity ``Loop.rangeU64 5 then
-      let #[S, lo, hi, init, body] := b.getAppArgs | unreachable!
-      let P ← withLocalDecl `s .default S fun s => do
-        mkLambdaFVars #[s] (eqE (mkConst ``Nat) (size s) (size I))
-      let h0 ← sizeProof init
-      let h ← withLocalDecl `i .default (mkConst ``UInt64) fun i =>
-        withLocalDecl `s .default S fun s => withLocalDecl `hs .default (P.beta #[s]) fun hs => do
-          modify fun st => { st with sizeHyps := st.sizeHyps.push (s, hs) }
-          let p ← sizeProof (body.beta #[i, s])
-          modify fun st => { st with sizeHyps := st.sizeHyps.pop }
-          mkLambdaFVars #[i, s, hs] p
-      return mkAppN (mkConst ``Loop.rangeU64_inv [0]) #[S, P, lo, hi, init, body, h0, h]
-    throwError "plato_lower: not a value of the written buffer:{indentExpr b}"
+      return natTrans (size b) (size b') (size I) p (← sizeProof I b')
+    throwError "plato_lower: no proof of the size of the written buffer's value:{indentExpr b}"
 
 /-- The buffer `b` of a load or store: its memory block and argument index, and in the proof pass
-the proof that eight bytes at `A` are inside it. An input is read through its variable; the
+the proof that eight bytes at `A` are inside it. An input is read through its variable; a
 written buffer is accessed only in its current value. -/
 def bufAccess (b A : Expr) : LowerM (Nat × Nat × Expr) := do
   if let some x := b.getAppArgs[2]? then
@@ -424,15 +439,14 @@ def bufAccess (b A : Expr) : LowerM (Nat × Nat × Expr) := do
       if b == buf.buf then
         let pf ← if (← proofEnv?).isSome then loadBound buf.buf A else pure default
         return (buf.blk, buf.arg, pf)
-  let some (I, blk, arg) := (← read).out
-    | throwError "plato_lower: not a buffer input:{indentExpr b}"
-  unless b == (← get).curOut do
-    throwError "plato_lower: an access to the written buffer other than its current value:{indentExpr b}\ncurrent:{indentExpr (← get).curOut}"
-  if (← proofEnv?).isNone then return (blk, arg, default)
+  let some k := (← get).curOuts.idxOf? b
+    | throwError "plato_lower: not an input or the current value of a written buffer:{indentExpr b}\ncurrent:{(← get).curOuts}"
+  let o := (← read).outs[k]!
+  if (← proofEnv?).isNone then return (o.blk, o.arg, default)
   let (a, pa) ← natOfU64 A
-  let n := mkApp (mkConst ``ByteArray.size) I
+  let n := mkApp (mkConst ``ByteArray.size) o.init
   let h ← proveBoundLocal (← mkAppM ``LE.le #[← mkAppM ``HAdd.hAdd #[a, mkNatLit 8], n])
-  return (blk, arg, mkAppN (mkConst ``store_bound) #[A, a, n, b, pa, h, ← sizeProof b])
+  return (o.blk, o.arg, mkAppN (mkConst ``store_bound) #[A, a, n, b, pa, h, ← sizeProof o.init b])
 
 /-- Whether a type is `F64`, up to reducible unfolding. -/
 def isF64 (t : Expr) : MetaM Bool := return (← whnfR t) == (← whnfR (mkConst ``F64))
@@ -449,6 +463,11 @@ partial def lowerExpr (e : Expr) : LowerM Operand := do
   let notBase {α} : LowerM α := throwError "plato_lower: not a Base term:{indentExpr e}"
   let args := e.getAppArgs
   let .const fn _ := e.getAppFn | notBase
+  if e.isConstOf ``Bool.true then return .cI1 true
+  if e.isConstOf ``Bool.false then return .cI1 false
+  -- `+0.0`, definitionally the float with bits `0`.
+  if fn == ``Flt.zero && args.size == 3 && args[2]!.isConstOf ``Bool.false && (← isF64 (← inferType e)) then
+    return .cF64 0
   if fn == ``F64.ofUInt64 && args.size == 1 then
     let some n := (← instantiateMVars args[0]!).getAppArgs[1]?.bind (·.rawNatLit?) | notBase
     return .cF64 n.toUInt64
@@ -459,8 +478,9 @@ partial def lowerExpr (e : Expr) : LowerM Operand := do
     let b := args[2]!
     let A := args[3]!
     -- A chain of stores: the inner ones first.
-    if b != (← get).curOut && b.isAppOfArity ``ByteArray.store 5 then discard <| lowerExpr b
+    if !(← get).curOuts.contains b && b.isAppOfArity ``ByteArray.store 5 then discard <| lowerExpr b
     let (blk, arg, hb) ← bufAccess b A
+    let k := blk - (← read).bufs.size
     let a ← lowerExpr A
     let ox ← lowerExpr args[4]!
     let addr := mkApp2 (mkConst ``Val.ptr) (mkNatLit blk)
@@ -472,7 +492,7 @@ partial def lowerExpr (e : Expr) : LowerM Operand := do
     if let some env ← proofEnv? then
       let regs ← regsNow
       let mem := (← get).memNow
-      let mem' ← memWith e
+      let mem' ← memWith ((← get).curOuts.set! k e)
       let ev (o : Operand) (v : Expr) := rflFor (eqE optValT
         (mkApp3 (mkConst ``Operand.eval) env.args regs (toExpr o)) (someE valT v))
       let bA := mkConst ``ByteArray
@@ -482,7 +502,7 @@ partial def lowerExpr (e : Expr) : LowerM Operand := do
       let pf := hint pf (eqE (optE memT) (mkApp5 (mkConst ``storeF64) mem env.args regs (toExpr ox)
         (toExpr p)) (someE memT mem'))
       modify fun s => { s with vals := s.vals.push mem', pfs := s.pfs.push pf, memNow := mem' }
-    modify fun s => { s with insts := s.insts.push (r, si), curOut := e }
+    modify fun s => { s with insts := s.insts.push (r, si), curOuts := s.curOuts.set! k e }
     return .cI64 0
   let ty ← tyOf (← inferType e)
   if let some (_, op) := binOps.find? (·.1 == fn) then
@@ -495,6 +515,12 @@ partial def lowerExpr (e : Expr) : LowerM Operand := do
       | .i64, .fmul => pure (.ibin .mul a b)
       | _, _ => notBase
     return ← emit i ty e (mkVal ty e) (evalRfl i (mkVal ty e))
+  if fn == ``and && args.size == 2 then
+    let i := Inst.and1 (← lowerExpr args[0]!) (← lowerExpr args[1]!)
+    return ← emit i .i1 e (mkVal .i1 e) (evalRfl i (mkVal .i1 e))
+  if fn == ``Flt.une && args.size == 4 && (← isF64 (← inferType args[2]!)) then
+    let i := Inst.fcmpUne .f64 (← lowerExpr args[2]!) (← lowerExpr args[3]!)
+    return ← emit i .i1 e (mkVal .i1 e) (evalRfl i (mkVal .i1 e))
   if fn == ``Neg.neg && args.size == 3 && ty == .f64 then
     let i := Inst.fneg .f64 (← lowerExpr args[2]!)
     return ← emit i ty e (mkVal ty e) (evalRfl i (mkVal ty e))
@@ -582,21 +608,22 @@ def contGoal : Cont → LowerM Expr
   | .ret => return (← read).topGoal
   | .latch k => return (← get).loops[k]!.goal
 
-/-- Ends a region whose value `v` has its scalar components in `outs` (none if it is the written
-buffer): returns it, or jumps to the latch of its loop. In the proof pass, returns the proof of
-the region's goal. -/
-def finishRegion (outs : Array (Operand × Ty)) (v : Expr) : Cont → LowerM Expr
+/-- Ends a region whose value `v` has the scalar components `outs`, each with its operand, type
+and term, and the buffer components `vbufs`: returns it, or jumps to the latch of its loop. In the
+proof pass, returns the proof of the region's goal. -/
+def finishRegion (outs : Array (Operand × Ty × Expr)) (vbufs : Array Expr) (v : Expr) :
+    Cont → LowerM Expr
   | .ret => do
-    let ty ← match outs with
-      | #[] => pure none
-      | #[(_, t)] => pure (some t)
-      | _ => throwError "plato_lower: a result that is a tuple:{indentExpr v}"
-    let (b, _) ← closeBlock (match outs[0]? with | some (o, t) => .ret t o | none => .retVoid)
+    let v? ← match outs with
+      | #[] => pure (mkApp (mkConst ``Option.none [0]) valT)
+      | #[(_, t, x)] => pure (someE valT (mkVal t x))
+      | _ => throwError "plato_lower: a result with more than one scalar:{indentExpr v}"
+    let (b, _) ← closeBlock (match outs[0]? with | some (o, t, _) => .ret t o | none => .retVoid)
+    let curOuts := (← get).curOuts
+    let retE := resultE v? (← memWith curOuts)
+    modify fun s => { s with retE := retE, retOuts := vbufs.map curOuts.idxOf }
     let some env ← proofEnv? | return default
     let s ← get
-    let v? := match ty with
-      | some t => someE valT (mkVal t v)
-      | none => mkApp (mkConst ``Option.none [0]) valT
     let res := resultE v? s.memNow
     let hret ← stepProof b (inrE res)
     let p := mkAppN (mkConst ``run_of_exec) #[env.f, env.args, env.mem,
@@ -604,6 +631,14 @@ def finishRegion (outs : Array (Operand × Ty)) (v : Expr) : Cont → LowerM Exp
     return hint p (← read).topGoal
   | .latch k => do
     let info := (← get).loops[k]!
+    -- Each written buffer is in memory: the state's in its place, the others unchanged.
+    let cur := (← get).curOuts
+    for (b, j) in vbufs.zipIdx do
+      unless cur[info.bufKs[j]!]! == b do
+        throwError "plato_lower: a loop's new state holds a buffer value other than its buffer's current one:{indentExpr b}"
+    for k' in [0:cur.size] do
+      unless info.bufKs.contains k' || cur[k']! == info.outerOuts[k']! do
+        throwError "plato_lower: a loop writes a buffer that is not in its state:{indentExpr cur[k']!}"
     let iNext ← mkAppM ``HAdd.hAdd #[info.counter, ← mkNumeral (mkConst ``UInt64) 1]
     let oNext ← lowerExpr iNext
     let mut inner := #[]
@@ -617,7 +652,7 @@ def finishRegion (outs : Array (Operand × Ty)) (v : Expr) : Cont → LowerM Exp
     | none =>
       -- The header, now that the latch is known.
       let statePhi : List Phi := (info.stRegs.zip (info.oInits.zip outs)).toList.map
-        fun ((r, t), oP, oL, _) => ⟨r, t, [(oP, info.P), (oL, L)]⟩
+        fun ((r, t), oP, oL, _, _) => ⟨r, t, [(oP, info.P), (oL, L)]⟩
       let phis : List Phi := [⟨info.ri, .i64, [(info.oLo, info.P), (oNext, L)]⟩] ++ statePhi ++
         (info.carried.zip inner).toList.map fun ((_, r, oP, t), oL) => ⟨r, t, [(oP, info.P), (oL, L)]⟩
       let hdr : Block :=
@@ -626,6 +661,11 @@ def finishRegion (outs : Array (Operand × Ty)) (v : Expr) : Cont → LowerM Exp
       modify fun s => { s with blocks := s.blocks.set! info.H hdr, latches := s.latches.set! k L }
       return default
     | some env =>
+      let size (t : Expr) := mkApp (mkConst ``ByteArray.size) t
+      let sizes ← (info.bufKs.zip vbufs).toList.mapM fun (k', b) => do
+        let I := (← read).outs[k']!.init
+        return (eqE (mkConst ``Nat) (size b) (size I), ← sizeProof I b)
+      modify fun s => { s with loops := s.loops.modify k fun l => { l with stepSizes := conjIntro sizes } }
       let hdr := (← read).blocks[info.H]!
       modify fun (s : LState) => { s with blocks := s.blocks.set! info.H hdr }
       let next := mkState info.H L regs (← get).memNow
@@ -643,16 +683,16 @@ structure Kernel where
   argOps : Array (Expr × Operand)
   /-- The array inputs. -/
   bufs : Array Buf
-  /-- The written buffer: its initial value, memory block and argument index, and the function
-  reading the stage's result from its final value. -/
-  out : Option (Expr × Nat × Nat) := none
-  readBack : Option Expr := none
+  /-- The written buffers. -/
+  outs : Array Out
+  /-- The stage's result from the kernel's value: `ofBuf n` around each written buffer. -/
+  readBack : Expr
   /-- The memory, the list of the buffers. -/
   mem : Expr
   /-- The arguments of the call, a list of `Val`. -/
   argList : Expr
   body : Expr
-  /-- The result type, or `none` if the result is the written buffer. -/
+  /-- The type of the kernel's one scalar component, if it has one. -/
   retTy : Option Ty
 
 mutual
@@ -662,50 +702,58 @@ bound, then substituted, so later uses find it already computed. In the proof pa
 proof of the region's goal. -/
 partial def lowerRegion (e : Expr) (cont : Cont) : LowerM Expr := do
   match e with
-  | .letE _ _ v b _ =>
+  | .letE _ ty v b _ =>
     if v.isAppOfArity ``Loop.rangeU64 5 then return ← lowerLoop v cont (some (b.instantiate1 v))
-    discard <| lowerExpr v
+    -- A buffer or a tuple is substituted; its components are translated where they are used.
+    if (← hasLLVMTy ty) then discard <| lowerExpr v
     lowerRegion (b.instantiate1 v) cont
   | .mdata _ b => lowerRegion b cont
   | _ =>
     if e.isAppOfArity ``Loop.rangeU64 5 then return ← lowerLoop e cont none
-    finishRegion (← lowerValue e) e cont
+    let (outs, vbufs) ← lowerValue e
+    finishRegion outs vbufs e cont
 
-/-- Translates a value that ends a region and returns the operands of its scalar components: a
-tuple componentwise, the written buffer by its last store unless it is already in memory. -/
-partial def lowerValue (e : Expr) : LowerM (Array (Operand × Ty)) := do
+/-- Translates a value that ends a region. Returns its scalar components, each with its operand,
+type and term, and its buffer components, each a written buffer's current value after its stores. -/
+partial def lowerValue (e : Expr) : LowerM (Array (Operand × Ty × Expr) × Array Expr) := do
   let ty ← whnfR (← inferType e)
   if ty.isConstOf ``ByteArray then
-    if e != (← get).curOut && e.isAppOfArity ``ByteArray.store 5 then discard <| lowerExpr e
-    unless e == (← get).curOut do
-      throwError "plato_lower: a value other than the written buffer's current value:{indentExpr e}"
-    return #[]
+    if !(← get).curOuts.contains e && e.isAppOfArity ``ByteArray.store 5 then discard <| lowerExpr e
+    unless (← get).curOuts.contains e do
+      throwError "plato_lower: a value other than a written buffer's current value:{indentExpr e}\ncurrent:{(← get).curOuts}"
+    return (#[], #[e])
   if ty.isAppOfArity ``Prod 2 then
-    if e.isAppOfArity ``Prod.mk 4 then
-      return (← lowerValue (e.getArg! 2)) ++ (← lowerValue (e.getArg! 3))
-    return (← lowerValue (← mkAppM ``Prod.fst #[e])) ++ (← lowerValue (← mkAppM ``Prod.snd #[e]))
-  return #[(← lowerExpr e, ← tyOf ty)]
+    let (a, b) ← if e.isAppOfArity ``Prod.mk 4 then pure (e.getArg! 2, e.getArg! 3)
+      else pure (← mkProj true e, ← mkProj false e)
+    let (sa, ba) ← lowerValue a
+    let (sb, bb) ← lowerValue b
+    return (sa ++ sb, ba ++ bb)
+  return (#[(← lowerExpr e, ← tyOf ty, e)], #[])
 
 /-- Translates a loop: a header carrying the counter, the state's scalar components and the values
 the body or the rest reads; the body, ending at the latch; and the exit, which continues with
 `after` (the rest of the region, with the loop's result substituted), or ends the region with the
-loop's result. A state component that is the written buffer stays in memory: the memory at the
+loop's result. A state component that is a written buffer stays in memory: the memory at the
 header holds it, and the invariant is that it keeps its size. -/
 partial def lowerLoop (e : Expr) (cont : Cont) (after : Option Expr) : LowerM Expr := do
   let #[S, lo, hi, init, body] := e.getAppArgs | unreachable!
   let .lam ni _ (.lam ns _ _ _) _ := body
     | throwError "plato_lower: a loop body is not a function of the counter and the state"
   let initLeaves ← stateLeaves init
-  let hasBuf := initLeaves.any (·.2.isNone)
   let oLo ← lowerExpr lo
   let oHi ← lowerExpr hi
   let mut oInits := #[]
+  -- Each buffer component is the written buffer whose current value it starts from.
+  let outerOuts := (← get).curOuts
+  let mut bufKs := #[]
   for (l, t?) in initLeaves do
     match t? with
     | some _ => oInits := oInits.push (← lowerExpr (projReduce l))
     | none =>
-      unless projReduce l == (← get).curOut do
-        throwError "plato_lower: a loop starts from a value of the written buffer other than its current one:{indentExpr init}"
+      let some k := (List.range outerOuts.size).find? fun k =>
+          outerOuts[k]! == projReduce l && !bufKs.contains k
+        | throwError "plato_lower: a loop starts from a buffer value that is no written buffer's current one:{indentExpr (projReduce l)}\ncurrent:{outerOuts}"
+      bufKs := bufKs.push k
   let needs : Array Expr ← match cont with
     | .ret => pure #[]
     | .latch k => do
@@ -736,16 +784,26 @@ partial def lowerLoop (e : Expr) (cont : Cont) (after : Option Expr) : LowerM Ex
   let outerStart := (← get).start
   let k := (← get).loops.size
   let L := (← read).latches[k]?.getD 0
-  -- The buffer component of a state, the memory at the header and the invariant.
+  -- The written buffers with a state's buffer components in their places, the memory at the
+  -- header, and the invariant: each component has its buffer's initial size.
   let size (t : Expr) := mkApp (mkConst ``ByteArray.size) t
-  let bufLeaf (s : Expr) : MetaM (Option Expr) := do
-    return (← stateLeaves s).findSome? fun (l, t?) => if t?.isNone then some l else none
+  let outsWith (st : Expr) : MetaM (Array Expr) := do
+    let bs ← bufLeaves st
+    return (bufKs.zip bs).foldl (fun acc (k, b) => acc.set! k b) outerOuts
+  let outs := (← read).outs
+  let sizeProps (st : Expr) : LowerM (List Expr) := do
+    return ((bufKs.zip (← bufLeaves st)).map fun (k, b) =>
+      eqE (mkConst ``Nat) (size b) (size outs[k]!.init)).toList
   let (mm, inv) ← withLocalDecl `s .default S fun s' => do
-    if let some b ← bufLeaf s' then
-      let some (I, _, _) := (← read).out | throwError "plato_lower: no written buffer"
-      return (← mkLambdaFVars #[s'] (← memWith b),
-        ← mkLambdaFVars #[s'] (eqE (mkConst ``Nat) (size b) (size I)))
-    return (← mkLambdaFVars #[s'] memP, ← mkLambdaFVars #[s'] (mkConst ``True))
+    if bufKs.isEmpty then
+      return (← mkLambdaFVars #[s'] memP, ← mkLambdaFVars #[s'] (mkConst ``True))
+    return (← mkLambdaFVars #[s'] (← memWith (← outsWith s')),
+      ← mkLambdaFVars #[s'] (mkConj (← sizeProps s')))
+  -- Proof pass: records the size of each buffer component of `st` from a proof `h` of `inv st`.
+  let pushSizes (st h : Expr) : LowerM Unit := do
+    let props ← sizeProps st
+    let bs ← bufLeaves st
+    modify fun (x : LState) => { x with sizeHyps := x.sizeHyps ++ (bs.zip (conjProjs h props).toArray) }
   -- The natural-number values of the bounds, for the bounds inside the body.
   let natBounds ← if env?.isSome then pure (some (← natOfU64 lo, ← natOfU64 hi)) else pure none
   withLocalDecl ni .default (mkConst ``UInt64) fun i => withLocalDecl ns .default S fun s => do
@@ -758,15 +816,14 @@ partial def lowerLoop (e : Expr) (cont : Cont) (after : Option Expr) : LowerM Ex
         mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Nat) valT (mkNatLit r) v)
       mkLambdaFVars #[i, s] l
     let info : LoopInfo :=
-      { H := H, B := B, X := X, P := P, hasBuf := hasBuf, ri := ri, rc := rc, stRegs := stRegs,
+      { H := H, B := B, X := X, P := P, bufKs, outerOuts, ri := ri, rc := rc, stRegs := stRegs,
         carried := carried, oLo := oLo, oInits := oInits, oHi := oHi, counter := i, state := s,
         asg := asg, body := body }
     modify fun (st : LState) => { st with loops := st.loops.push info, latches := st.latches.push 0 }
     let bodyKnown := #[(i, ri, Ty.i64)] ++ stateKnown ++ carried.map fun (t, r, _, ty) => (t, r, ty)
-    let outerOut := (← get).curOut
-    let sBuf ← bufLeaf s
+    let sOuts ← outsWith s
     modify fun (st : LState) => { st with cur := B, prev := H, insts := #[], known := bodyKnown, vals := #[],
-                                          pfs := #[], curOut := sBuf.getD outerOut }
+                                          pfs := #[], curOuts := sOuts }
     -- The body, and in the proof pass its proof for one iteration.
     let hbody? ← match env?, natBounds with
       | some env, some ((_, plo), (_, phi)) =>
@@ -790,7 +847,7 @@ partial def lowerLoop (e : Expr) (cont : Cont) (after : Option Expr) : LowerM Ex
           enterMem regsB memB
           let hyps := (← get).sizeHyps
           modify fun (st : LState) => { st with start := start, pre := pre }
-          if let some b := sBuf then modify fun (st : LState) => { st with sizeHyps := hyps.push (b, hinv) }
+          pushSizes s hinv
           -- The counter's bounds as natural numbers, for `discharge_bounds`.
           let f1 ← mkAppM ``le_toNat_of #[hlo, plo]
           let f2 ← mkAppM ``lt_toNat_of #[hlt, phi]
@@ -799,7 +856,9 @@ partial def lowerLoop (e : Expr) (cont : Cont) (after : Option Expr) : LowerM Ex
             withLocalDecl `hlt' .default t2 fun h2 => do
               mkLambdaFVars #[h1, h2] (← lowerRegion (body.beta #[i, s]) (.latch k))
           modify fun (st : LState) => { st with sizeHyps := hyps }
-          pure (some (← mkLambdaFVars #[i, s, R, hlo, hlt, hinv] (mkApp2 pf f1 f2)))
+          let hstep ← mkLambdaFVars #[i, s, hinv]
+            (hint (← get).loops[k]!.stepSizes (inv.beta #[mkApp2 body i s]))
+          pure (some (← mkLambdaFVars #[i, s, R, hlo, hlt, hinv] (mkApp2 pf f1 f2), hstep))
       | _, _ =>
         discard <| lowerRegion (body.beta #[i, s]) (.latch k)
         pure none
@@ -807,14 +866,15 @@ partial def lowerLoop (e : Expr) (cont : Cont) (after : Option Expr) : LowerM Ex
     let eLeaves := (← stateLeaves e).filterMap fun (l, t?) => t?.map (l, ·)
     let exitKnown := carried.map (fun (tm, r, _, ty) => (tm, r, ty)) ++
       (eLeaves.zip stRegs).map fun ((l, t), (r, _)) => (l, r, t)
-    let eBuf ← bufLeaf e
+    let eOuts ← outsWith e
     modify fun (st : LState) => { st with cur := X, prev := H, insts := #[], known := exitKnown, vals := #[],
-                                          pfs := #[], start := outerStart,
-                                          curOut := eBuf.getD outerOut }
+                                          pfs := #[], start := outerStart, curOuts := eOuts }
     let exit : LowerM Expr := match after with
       | some rest => lowerRegion rest cont
-      | none => do finishRegion (← lowerValue e) e cont
-    let (some env, some hbody) := (env?, hbody?) | exit
+      | none => do
+        let (outs, vbufs) ← lowerValue e
+        finishRegion outs vbufs e cont
+    let (some env, some (hbody, hstep)) := (env?, hbody?) | exit
     let c := mkAppN (mkConst ``exec_loop) #[env.f, env.args, S, mkNatLit H, mkNatLit B,
       mkNatLit X, mkNatLit P, mkNatLit L, mkNatLit ri, mkNatLit rc, toExpr (← read).blocks[H]!,
       toExpr oHi, lo, hi, init, body, asg, mm, inv]
@@ -827,17 +887,16 @@ partial def lowerLoop (e : Expr) (cont : Cont) (after : Option Expr) : LowerM Ex
       ← forallRfl hhiTy, regsP]
     let .forallE _ hentryTy (.forallE _ _ (.forallE _ hpresTy (.forallE _ hbodyTy _ _) _) _) _ ← inferType c
       | throwError "plato_lower: unexpected type of exec_loop"
-    let (hinit, hpres) ← if let some bi ← bufLeaf init then
-        pure (← sizeProof bi, ← forallTelescope hpresTy fun xs _ => do
-          let some bs ← bufLeaf xs[1]! | unreachable!
-          let some bb ← bufLeaf (body.beta #[xs[0]!, xs[1]!]) | unreachable!
-          modify fun (st : LState) => { st with sizeHyps := st.sizeHyps.push (bs, xs[4]!) }
-          let p ← sizeProof bb
-          modify fun (st : LState) => { st with sizeHyps := st.sizeHyps.pop }
-          mkLambdaFVars xs p)
-      else
-        pure (mkConst ``True.intro, ← forallTelescope hpresTy fun xs _ => mkLambdaFVars xs (mkConst ``True.intro))
+    -- The invariant initially, by `sizeProof`; a step keeps it by the proof made at the latch.
+    let sizesOf (st : Expr) : LowerM Expr := do
+      let props ← sizeProps st
+      let pfs ← (bufKs.zip (← bufLeaves st)).toList.mapM fun (k, b) => sizeProof outs[k]!.init b
+      return conjIntro (props.zip pfs)
+    let hinit ← sizesOf init
+    let hpres ← forallTelescope hpresTy fun xs _ => mkLambdaFVars xs (mkApp3 hstep xs[0]! xs[1]! xs[4]!)
     let hloop := mkAppN c #[← rflFor hentryTy, hinit, hpres, hint hbody hbodyTy]
+    -- The loop's result keeps the invariant: its buffer components' sizes for the rest.
+    pushSizes e (mkAppN (mkConst ``Loop.rangeU64_inv [0]) #[S, inv, lo, hi, init, body, hinit, hstep])
     let p1 := (← inferType hloop).appArg!
     let goal ← contGoal cont
     withLocalDecl `R' .default (mkConst ``Regs) fun R' => do
@@ -865,24 +924,60 @@ def scalarTy? (t : Expr) : MetaM (Option Ty) := do
   if ← isDefEq t (mkConst ``UInt64) then return some .i64
   return none
 
-/-- The initial value of the written buffer of a Base term: the initial state of its loop, after
-its `let`s. -/
-partial def outInit (e : Expr) : Option Expr :=
+/-- The written buffers' initial values in a kernel `e`: the buffer components of its first loop's
+initial state, looking into a component that is itself a loop's result. -/
+partial def writtenInits (e : Expr) : MetaM (Array Expr) := do
+  let isLoop (t : Expr) := t.isAppOfArity ``Loop.rangeU64 5
+  let fromLoop (L : Expr) : MetaM (Array Expr) := do
+    let mut r := #[]
+    for l in ← bufLeaves (L.getArg! 3) do
+      let l := projReduce l
+      if (l.find? isLoop).isSome then r := r ++ (← writtenInits l) else r := r.push l
+    return r
   match e with
-  | .letE _ _ _ b _ => if b.hasLooseBVars then none else outInit b
-  | .mdata _ b => outInit b
-  | _ => if e.isAppOfArity ``Loop.rangeU64 5 then
-      let init := e.getArg! 3
-      (outInit init).orElse fun _ => some init
-    else none
+  | .letE _ _ v b _ => if isLoop v then fromLoop v else writtenInits (b.instantiate1 v)
+  | .mdata _ b => writtenInits b
+  | _ =>
+    let mut base := e
+    while base.isAppOfArity ``Prod.fst 3 || base.isAppOfArity ``Prod.snd 3 do base := base.appArg!
+    if isLoop base then fromLoop base else return #[]
 
-/-- The kernel, given the arguments `xs`, the wrapper `let`s `ws` and the rest of the body. A
-body `PackedArray.ofBuf n K` returns the buffer that `K` writes: its initial value becomes the last
-memory block, and the stage reads the result back from it. -/
+/-- Splits a stage's final value into the kernel's value and the stage's result read from it:
+`PackedArray.ofBuf n x` gives `x`, componentwise through pairs. -/
+partial def splitRead (V : Expr) : MetaM (Expr × (Expr → MetaM Expr)) := do
+  if V.isAppOfArity ``PackedArray.ofBuf 4 then
+    return (V.appArg!, fun v => pure (mkApp V.appFn! v))
+  if V.isAppOfArity ``Prod.mk 4 then
+    let (a, ra) ← splitRead (V.getArg! 2)
+    let (b, rb) ← splitRead (V.getArg! 3)
+    if a == V.getArg! 2 && b == V.getArg! 3 then return (V, pure)
+    return (← mkAppM ``Prod.mk #[a, b], fun v => do
+      mkAppM ``Prod.mk #[← ra (← mkProj true v), ← rb (← mkProj false v)])
+  return (V, pure)
+
+/-- Opens the `let`s at the start of `e` as local definitions and calls `k` on the rest; closes
+them again around its result. -/
+partial def withLets (e : Expr) (k : Array Expr → Expr → MetaM (Expr × α)) (lets : Array Expr := #[]) :
+    MetaM (Expr × α) := do
+  match e with
+  | .letE n ty v b _ => withLetDecl n ty v fun x => withLets (b.instantiate1 x) k (lets.push x)
+  | .mdata _ b => withLets b k lets
+  | _ =>
+    let (e', a) ← k lets e
+    return (← mkLetFVars lets e' (usedLetOnly := false), a)
+
+/-- The kernel, given the arguments `xs`, the wrapper `let`s `ws` and the rest of the body. The
+final value's `PackedArray.ofBuf n x` become their buffers `x`, which the stage reads back. The
+initial values of the written buffers become the last memory blocks; an input that is such an
+initial value has no block of its own. -/
 def mkKernel (xs ws : Array Expr) (body : Expr) : MetaM Kernel := do
-  let (body, readBack) ← if body.isAppOfArity ``PackedArray.ofBuf 4 then
-      pure (body.appArg!, some body.appFn!)
-    else pure (body, none)
+  let (body, readBack) ← withLets body fun lets V => do
+    let (V', rb) ← splitRead V
+    let readBack ← withLocalDecl `v .default (← inferType V') fun v => do mkLambdaFVars #[v] (← rb v)
+    if lets.any fun x => readBack.containsFVar x.fvarId! then
+      throwError "plato_lower: the result is not read from the kernel's value alone:{indentExpr V}"
+    return (V', readBack)
+  let inits ← writtenInits body
   let mut params := #[]
   let mut argOps := #[]
   let mut vals := #[]
@@ -896,23 +991,26 @@ def mkKernel (xs ws : Array Expr) (body : Expr) : MetaM Kernel := do
     let ty ← whnfR (← inferType x)
     unless ty.isAppOfArity ``PackedArray 3 do continue
     let .app (.app (.const ``Subtype [u]) α) pred ← whnfD ty | continue
+    let buf := mkApp3 (mkConst ``Subtype.val [u]) α pred x
+    if inits.contains buf then continue
     let blk := bufs.size
-    bufs := bufs.push { x, buf := mkApp3 (mkConst ``Subtype.val [u]) α pred x, blk, arg := params.size }
+    bufs := bufs.push { x, buf, blk, arg := params.size }
     vals := vals.push (mkApp2 (mkConst ``Val.ptr) (mkNatLit blk) (← mkNumeral (mkConst ``UInt64) 0))
     params := params.push .ptr
-  let mut out := none
-  let mut memBufs := (bufs.map (·.buf)).toList
-  if readBack.isSome then
-    let some I := outInit body
-      | throwError "plato_lower: the written buffer does not start as the state of a loop"
-    out := some (I, bufs.size, params.size)
-    memBufs := memBufs ++ [I]
-    vals := vals.push (mkApp2 (mkConst ``Val.ptr) (mkNatLit bufs.size) (← mkNumeral (mkConst ``UInt64) 0))
+  let mut outs := #[]
+  for I in inits do
+    let blk := bufs.size + outs.size
+    outs := outs.push { init := I, blk, arg := params.size : Out }
+    vals := vals.push (mkApp2 (mkConst ``Val.ptr) (mkNatLit blk) (← mkNumeral (mkConst ``UInt64) 0))
     params := params.push .ptr
-  let mem ← mkListLit (mkConst ``ByteArray) memBufs
+  let mem ← mkListLit (mkConst ``ByteArray) ((bufs.map (·.buf)) ++ inits).toList
   let argList ← mkListLit valT vals.toList
-  let retTy ← if readBack.isSome then pure none else some <$> tyOf (← inferType body)
-  return { params := params.toList, argOps := argOps, bufs, out, readBack, mem, argList := argList,
+  let scalars := (← stateLeaves body).filterMap (·.2)
+  let retTy ← match scalars with
+    | #[] => pure none
+    | #[t] => pure (some t)
+    | _ => throwError "plato_lower: a kernel value with more than one scalar:{indentExpr body}"
+  return { params := params.toList, argOps := argOps, bufs, outs, readBack, mem, argList := argList,
            body := body, retTy }
 
 /-- Opens the wrapper `let`s at the start of `body` as local definitions: those whose values use
@@ -927,10 +1025,14 @@ partial def peelWrappers {α} (xs ws nonScalar : Array Expr) (body : Expr)
 
 /-- Opens the telescope of a stage `fun xs => let wrappers; body`: the arguments, then, as local
 definitions, the leading `let`s whose values use only non-scalar arguments (such as `UInt64`
-sizes). Calls `k` with the arguments, the wrappers and the kernel. -/
+sizes). Calls `k` with the arguments, the wrappers and the kernel. The body is first put in a
+definitionally equal form: `let`s floated out of values (`float_lets`), so the wrappers come
+first, and projections written with their arguments' types (`canonProj`), so equal projections
+are equal terms. -/
 def withKernel {α} (val : Expr) (k : Array Expr → Array Expr → Kernel → Term.TermElabM α) :
     Term.TermElabM α :=
   lambdaTelescope val fun xs body => do
+    let body ← canonProj (floatLetsIn body)
     let nonScalar ← xs.filterM fun x => return (← scalarTy? (← inferType x)).isNone
     peelWrappers xs #[] nonScalar body k
 
@@ -943,7 +1045,7 @@ def lowerPass (kn : Kernel) (ctx : Ctx) : Term.TermElabM (Expr × LState) := do
     | some env => mkAppN (mkConst ``Exec.refl) #[env.f, env.args, start]
     | none => default
   let init : LState := { blocks := #[{ insts := [], term := .br 0 }], curRegs := regs0, curMem := kn.mem,
-                         memNow := kn.mem, curOut := (kn.out.map (·.1)).getD default,
+                         memNow := kn.mem, curOuts := kn.outs.map (·.init),
                          start := start, pre := pre }
   (lowerRegion kn.body .ret ctx).run init
 
@@ -960,10 +1062,25 @@ def funextAll (f g : Expr) (xs : Array Expr) (p : Expr) : MetaM Expr := do
       #[α, ← mkLambdaFVars #[x] bx, fj, gj, ← mkLambdaFVars #[x] p]
   return p
 
+/-- A value of type `ty` read from a call's result `r`: its scalar is the returned value, and its
+buffer components, from the `j`-th on, are the memory blocks `blks`. Returns the next `j`. -/
+partial def readValue (blks : Array Nat) (r ty : Expr) (j : Nat) : MetaM (Expr × Nat) := do
+  let ty' ← whnfR ty
+  if ty'.isConstOf ``ByteArray then
+    return (mkApp2 (mkConst ``resultBuf) (mkNatLit blks[j]!) r, j + 1)
+  if ty'.isAppOfArity ``Prod 2 then
+    let (a, j) ← readValue blks r (ty'.getArg! 0) j
+    let (b, j) ← readValue blks r (ty'.getArg! 1) j
+    return (← mkAppM ``Prod.mk #[a, b], j)
+  match ← tyOf ty with
+  | .f64 => return (mkApp (mkConst ``resultF64) r, j)
+  | .i1 => return (mkApp (mkConst ``resultI1) r, j)
+  | t => throwError "plato_lower: no result of type {repr t}"
+
 /-- `plato_lower NAME := PREV as "symbol"` translates the Base kernel of `PREV` to the LLVM
-function `NAME.llvm` named `symbol`. `NAME` keeps `PREV`'s wrapper `let`s and calls `NAME.llvm`
-through the semantics on the buffers and arguments; `NAME.eq : PREV = NAME` is checked by the
-kernel. -/
+function `NAME.llvm` named `symbol`. `NAME` keeps `PREV`'s wrapper `let`s, calls `NAME.llvm`
+through the semantics on the buffers and arguments, `let r := run …`, and reads its result from
+`r`; `NAME.eq : PREV = NAME` is checked by the kernel. -/
 syntax (name := platoLower) (docComment)? "plato_lower " ident " := " ident " as " str : command
 
 @[command_elab platoLower]
@@ -983,7 +1100,7 @@ def elabPlatoLower : CommandElab := fun stx => do
           let h ← proveBound (← mkAppM ``LT.lt #[v.appArg!, ← twoPow64])
           natVals := natVals.push (w, v.appArg!, hint (← mkAppM ``eq_toNat_toUInt64 #[h])
             (← mkEq v.appArg! (mkApp (mkConst ``UInt64.toNat) w)))
-      let ctx : Ctx := { argOps := kn.argOps, bufs := kn.bufs, out := kn.out, natVals := natVals }
+      let ctx : Ctx := { argOps := kn.argOps, bufs := kn.bufs, outs := kn.outs, natVals := natVals }
       let (_, s1) ← lowerPass kn ctx
       let func : Func := { name := sym, params := kn.params, retTy := kn.retTy, blocks := s1.blocks.toList }
       -- Compiled, so `plato_native` can evaluate it.
@@ -992,55 +1109,70 @@ def elabPlatoLower : CommandElab := fun stx => do
         hints := .abbrev, safety := .safe }
       let f := mkConst llvm
       let runE := mkApp3 (mkConst ``run) f kn.mem kn.argList
-      let ret ← match kn.retTy with
-        | some t => pure (someE resultT (resultE (someE valT (mkVal t kn.body)) kn.mem))
-        | none =>
-          let some (_, blk, _) := kn.out | throwError "plato_lower: no written buffer"
-          let memEnd ← mkListLit (mkConst ``ByteArray)
-            ((kn.bufs.map (·.buf)).toList ++ [kn.body])
-          let _ := blk
-          pure (someE resultT (resultE (mkApp (mkConst ``Option.none [0]) valT) memEnd))
+      let ret := someE resultT s1.retE
       let env : ProofEnv := { f := f, mem := kn.mem, args := kn.argList }
       let ctx2 := { ctx with env := some env, topGoal := eqE (optE resultT) runE ret,
                              blocks := s1.blocks, latches := s1.latches }
       let (thm, s2) ← lowerPass kn ctx2
       unless toExpr s2.blocks.toList == toExpr func.blocks do
         throwError "plato_lower: the proof pass emitted a different function"
-      -- The stage's result read from the call: `resultF64`, or the written buffer read back.
-      let (read, resTy) ← match kn.readBack, kn.out with
-        | some rb, some (_, blk, _) =>
-          let r ← withLocalDecl `r .default (optE resultT) fun r =>
-            mkLambdaFVars #[r] (mkApp rb (mkApp2 (mkConst ``resultBuf) (mkNatLit blk) r))
-          pure (r, ← inferType (mkApp rb kn.body))
-        | _, _ => pure (mkConst ``resultF64, mkConst ``F64)
-      let result := read.beta #[runE]
-      -- `PREV xs = NAME xs`, from `read (some (…, body)) = body`.
+      -- The stage's result read from the call: the kernel's value rebuilt from the returned
+      -- scalar and the written buffers' blocks, then read back.
+      let read ← withLocalDecl `r .default (optE resultT) fun r => do
+        let blks := s1.retOuts.map fun k => kn.outs[k]!.blk
+        let (v, _) ← readValue blks r (← inferType kn.body) 0
+        mkLambdaFVars #[r] (kn.readBack.beta #[v])
+      let resTy ← inferType (kn.readBack.beta #[kn.body])
+      -- `PREV xs = NAME xs`, from `read (some (…)) = PREV xs` by definition.
       let cg := mkAppN (mkConst ``congrArg [1, ← getLevel resTy]) #[optE resultT, resTy, runE, ret,
         read, thm]
-      let leaf := mkAppN (mkConst ``Eq.symm [← getLevel resTy]) #[resTy, result, read.beta #[ret], cg]
+      let leaf := mkAppN (mkConst ``Eq.symm [← getLevel resTy]) #[resTy, read.beta #[runE],
+        read.beta #[ret], cg]
+      let body ← withLetDecl `r (optE resultT) runE fun r => do
+        mkLetFVars #[r] (read.beta #[r]) (usedLetOnly := false)
       let leaf := hint (← mkLambdaFVars ws leaf)
         (← mkEq (mkAppN (mkConst prev) xs) (mkAppN (mkConst name) xs))
-      return (← mkLambdaFVars (xs ++ ws) result, ← funextAll (mkConst prev) (mkConst name) xs leaf)
+      return (← mkLambdaFVars (xs ++ ws) body, ← funextAll (mkConst prev) (mkConst name) xs leaf)
     addStageDef name info.type val
     addStageDoc name stx[0]
     let eqTy ← mkEq (mkConst prev) (mkConst name)
     addStageThm (name ++ `eq) eqTy (hint pf eqTy)
     addStageChain name prev (← mkAppM ``Cert.exact #[mkConst (name ++ `eq)])
 
-/-- The runtime call replacing `resultF64 (run f [b₀, …] [v₀, …])`: the entry point
-called on the bits of each scalar argument and on the buffers, its result read as a Float64. For
-`resultBuf k (run f [b₀, …, out] [v₀, …])`, the runtime writes `out` and returns it. -/
-def nativeCall (entry t : Expr) : Option Expr := do
-  let write := t.isAppOfArity ``resultBuf 2
-  guard (t.isAppOfArity ``resultF64 1 || write)
-  let r := t.appArg!
-  guard (r.isAppOfArity ``run 3)
-  let #[_, mem, args] := r.getAppArgs | none
+/-- The value of LLVM type `t` with bits `b`. -/
+def valOfBits (t : Ty) (b : UInt64) : Val :=
+  match t with
+  | .f64 => .f64 (F64.ofUInt64 b)
+  | .i1 => .i1 (b != 0)
+  | _ => .i64 b
+
+/-- A call's result from the runtime's: the returned value of type `retTy`, if any, from its
+bits, and the memory, the read buffers then the written ones. -/
+def nativeResult (retTy : Option Ty) (reads : Array ByteArray) (p : UInt64 × Array ByteArray) :
+    Option Result :=
+  some (retTy.map (valOfBits · p.1), reads.toList ++ p.2.toList)
+
+/-- The pointer parameters of `f` that it stores through: those whose `getelementptr` gives the
+pointer of a `store`. -/
+def Func.writtenParams (f : Func) : List Nat := Id.run do
+  let insts := f.blocks.flatMap (·.insts)
+  let mut out := []
+  for (_, i) in insts do
+    if let .storeF64 _ (.reg r) := i then
+      if let some (_, .gep (.arg a) _) := insts.find? (·.1 == r) then
+        unless out.contains a do out := out ++ [a]
+  return out
+
+/-- The runtime call replacing `run f [b₀, …] [v₀, …]`: the entry point called on the bits of each
+scalar argument, the first `nReads` buffers, which it only reads, and the others, which it writes
+and returns. -/
+def nativeCall (entry : Expr) (retTy : Option Ty) (nReads : Nat) (t : Expr) : Option Expr := do
+  guard (t.isAppOfArity ``run 3)
+  let #[_, mem, args] := t.getAppArgs | none
   let (_, memL) ← mem.listLit?
-  let bufsOf (l : List Expr) := mkApp2 (mkConst ``List.toArray [0]) (mkConst ``ByteArray)
-    (l.foldr (fun b acc => mkApp3 (mkConst ``List.cons [0]) (mkConst ``ByteArray) b acc)
-      (mkApp (mkConst ``List.nil [0]) (mkConst ``ByteArray)))
-  let bufs := mkApp2 (mkConst ``List.toArray [0]) (mkConst ``ByteArray) mem
+  let bA := mkConst ``ByteArray
+  let arrOf (l : List Expr) := mkApp2 (mkConst ``List.toArray [0]) bA
+    (l.foldr (fun b acc => mkApp3 (mkConst ``List.cons [0]) bA b acc) (mkApp (mkConst ``List.nil [0]) bA))
   let (_, vals) ← args.listLit?
   let bits := vals.filterMap fun v =>
     if v.isAppOfArity ``Val.f64 1 then some (mkApp (mkConst ``F64.toUInt64) v.appArg!)
@@ -1048,10 +1180,9 @@ def nativeCall (entry t : Expr) : Option Expr := do
     else none
   let arr := bits.foldl (init := mkApp (mkConst ``FloatArray.emptyWithCapacity) (mkNatLit vals.length))
     fun a b => mkApp2 (mkConst ``FloatArray.push) a (mkApp (mkConst ``Float.ofBits) b)
-  if write then
-    let out ← memL.getLast?
-    return mkApp4 (mkConst ``Plato.Runtime.callWrite) entry arr (bufsOf memL.dropLast) out
-  return mkApp (mkConst ``F64.ofUInt64) (mkApp3 (mkConst ``Plato.Runtime.call) entry arr bufs)
+  let reads := arrOf (memL.take nReads)
+  let call := mkApp4 (mkConst ``Plato.Runtime.call) entry arr reads (arrOf (memL.drop nReads))
+  return mkApp3 (mkConst ``nativeResult) (toExpr retTy) reads call
 
 /-- `plato_native NAME := STAGE` makes the stage `STAGE` from `plato_lower` callable: `NAME` equals
 `STAGE` (`NAME.eq`, by `rfl`) and carries its certificate, and runs as `NAME.run`, which keeps the
@@ -1065,6 +1196,13 @@ def elabPlatoNative : CommandElab := fun stx => do
   let stage := stx[4].getId
   let f ← liftTermElabM do unsafe evalExpr Func (mkConst ``Func) (mkConst (stage ++ `llvm))
   let text := f.printModule
+  -- The runtime copies a written buffer that Lean shares, so the buffers the code writes must be
+  -- the last ones, which it passes as written.
+  let ptrs := (f.params.zipIdx.filter (·.1 == .ptr)).map (·.2)
+  let written := f.writtenParams
+  let nReads := ptrs.length - written.length
+  unless written.all (ptrs.drop nReads).contains do
+    throwError "plato_native: the function writes a buffer other than its last ones"
   elabCommand (← `(/-- The LLVM module the JIT runtime compiles. -/
     def $(mkIdent (name ++ `llvmText)) : String := $(quote text)))
   elabCommand (← `(/-- The runtime's cache key of the module. -/
@@ -1075,7 +1213,7 @@ def elabPlatoNative : CommandElab := fun stx => do
       (mkConst (name ++ `llvmText)) (mkStrLit f.entryName)
     addAndCompile <| .defnDecl {
       name := name ++ `run, levelParams := [], type := info.type
-      value := info.value.replace (nativeCall entry), hints := .opaque, safety := .safe }
+      value := info.value.replace (nativeCall entry f.retTy nReads), hints := .opaque, safety := .safe }
     addDocStringCore (name ++ `run) "Calls the JIT-compiled code, passing each argument as its bits."
   elabCommand (← `(@[implemented_by $(mkIdent (name ++ `run))]
     noncomputable def $(mkIdent name) : type_of% $(mkIdent stage) := $(mkIdent stage)))

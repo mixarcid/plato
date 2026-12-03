@@ -39,37 +39,35 @@ LEAN_EXPORT uint64_t plato_rt_load(uint64_t key, b_lean_obj_arg path, b_lean_obj
 }
 
 /* Calls the entry point `void entry(const i64 *args, i64 *ret, uint8_t **bufs)` on the bits in
-   `args` and the bytes of each buffer of the array `bufs`. */
-LEAN_EXPORT uint64_t plato_rt_call(uint64_t entry, b_lean_obj_arg args, b_lean_obj_arg bufs) {
+   `args` and the bytes of the buffers of `reads`, then of `writes`, which the compiled code writes.
+   The array `writes` and each of its buffers are copied first unless Lean holds the only reference
+   to them, as Lean does before writing to them; so each written buffer is distinct from every
+   other buffer passed. Returns the pair of the result's bits and `writes`. */
+LEAN_EXPORT lean_obj_res plato_rt_call(uint64_t entry, b_lean_obj_arg args, b_lean_obj_arg reads,
+                                       lean_obj_arg writes) {
   if (entry == 0) {
     fprintf(stderr, "plato: calling a compiled function that failed to load\n");
     abort();
   }
-  size_t n = lean_array_size(bufs);
-  uint8_t *ptrs[n > 0 ? n : 1];
-  for (size_t k = 0; k < n; k++) ptrs[k] = lean_sarray_cptr(lean_array_get_core(bufs, k));
-  int64_t r;
-  ((void (*)(const int64_t *, int64_t *, uint8_t **))(uintptr_t)entry)(
-      (const int64_t *)lean_float_array_cptr(args), &r, ptrs);
-  return (uint64_t)r;
-}
-
-/* Calls the entry point like `plato_rt_call`, with the owned buffer `out` as the last buffer, which
-   the compiled code writes. `out` is copied first unless Lean holds the only reference to it, as
-   Lean does before writing to a `ByteArray`. Returns the written buffer. */
-LEAN_EXPORT lean_obj_res plato_rt_call_write(uint64_t entry, b_lean_obj_arg args, b_lean_obj_arg bufs,
-                                             lean_obj_arg out) {
-  if (entry == 0) {
-    fprintf(stderr, "plato: calling a compiled function that failed to load\n");
-    abort();
+  writes = lean_ensure_exclusive_array(writes);
+  size_t nr = lean_array_size(reads), nw = lean_array_size(writes);
+  uint8_t *ptrs[nr + nw + 1];
+  for (size_t k = 0; k < nr; k++) ptrs[k] = lean_sarray_cptr(lean_array_get_core(reads, k));
+  for (size_t k = 0; k < nw; k++) {
+    lean_object *b = lean_array_get_core(writes, k);
+    if (!lean_is_exclusive(b)) {
+      lean_object *c = lean_copy_sarray(b, lean_sarray_capacity(b));
+      lean_array_set_core(writes, k, c);
+      lean_dec(b);
+      b = c;
+    }
+    ptrs[nr + k] = lean_sarray_cptr(b);
   }
-  if (!lean_is_exclusive(out)) out = lean_copy_sarray(out, lean_sarray_capacity(out));
-  size_t n = lean_array_size(bufs);
-  uint8_t *ptrs[n + 1];
-  for (size_t k = 0; k < n; k++) ptrs[k] = lean_sarray_cptr(lean_array_get_core(bufs, k));
-  ptrs[n] = lean_sarray_cptr(out);
-  int64_t r;
+  int64_t r = 0;
   ((void (*)(const int64_t *, int64_t *, uint8_t **))(uintptr_t)entry)(
       (const int64_t *)lean_float_array_cptr(args), &r, ptrs);
-  return out;
+  lean_object *p = lean_alloc_ctor(0, 2, 0);
+  lean_ctor_set(p, 0, lean_box_uint64((uint64_t)r));
+  lean_ctor_set(p, 1, writes);
+  return p;
 }
