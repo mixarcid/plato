@@ -103,5 +103,13 @@ plato_stage newton_forward.s16 := newton_forward.s15 by
 
 plato_flag newton_forward.s17 := newton_forward.s16
 
-#print newton_forward.s17
-#plato_report newton_forward.s17
+plato_stage newton_forward.s18 := newton_forward.s17 by
+  float_lets
+  loop_fuse
+  float_lets
+  loop_fuse
+  float_lets
+  cse_lets
+
+#print newton_forward.s18
+#plato_report newton_forward.s18

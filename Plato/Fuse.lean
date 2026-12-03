@@ -1,0 +1,143 @@
+import Plato.Loop
+
+/-!
+Loop fusion and the let rearrangements around it: the conv tactics `float_lets`, which moves a
+`let` out of a pair, `loop_fuse`, which joins two independent loops over the same indices into
+one loop over the pair of their states, and `cse_lets`, which replaces a recomputed value by the
+`let` in scope that already holds it. See `loop_fuse` in `docs/TRANSFORMATIONS.md`.
+-/
+
+namespace Plato
+
+open Lean Meta Elab Tactic
+
+/-- Runs `post` at every subterm of the conv goal, innermost first, through simp's traversal,
+which supplies the congruence proofs; `let`s are kept. -/
+def convPost (name : String) (post : Expr → MetaM (Option (Expr × Option Expr))) : TacticM Unit := do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  let cfg : Simp.Config := { zeta := false, zetaDelta := false, proj := false, eta := false, iota := false }
+  let ctx ← Simp.mkContext cfg (simpTheorems := #[]) (congrTheorems := ← getSimpCongrTheorems)
+  let methods : Simp.Methods := { post := fun e => do
+    match ← post e with
+    | some (e', pf) => return .visit { expr := e', proof? := pf }
+    | none => return .continue }
+  let (r, _) ← Simp.main lhs ctx (methods := methods)
+  if r.expr == lhs then throwError "{name}: nothing to do"
+  Conv.updateLhs r.expr (← r.getProof)
+
+/-- `float_lets` moves a `let` out of either component of a pair:
+`(let x := v; a, b)` becomes `let x := v; (a, b)`. Exact, by definition. -/
+syntax (name := floatLets) "float_lets" : conv
+
+@[tactic floatLets]
+def evalFloatLets : Tactic := fun _ => convPost "float_lets" fun e => do
+  let_expr Prod.mk α β a b := e | return none
+  if let .letE n ty v body nd := a then
+    let b' := b.liftLooseBVars 0 1
+    return some (.letE n ty v (mkAppN (e.getAppFn) #[α, β, body, b']) nd, none)
+  if let .letE n ty v body nd := b then
+    let a' := a.liftLooseBVars 0 1
+    return some (.letE n ty v (mkAppN (e.getAppFn) #[α, β, a', body]) nd, none)
+  return none
+
+/-- The loops `Loop.range lo hi a f` in `t` that use no variable bound inside `t`, in pre-order,
+without entering a loop already collected. -/
+partial def closedLoops (t : Expr) (acc : Array Expr := #[]) : Array Expr :=
+  if t.isAppOfArity ``Loop.range 5 && !t.hasLooseBVars then acc.push t else
+  match t with
+  | .app f a => closedLoops a (closedLoops f acc)
+  | .lam _ ty b _ | .forallE _ ty b _ => closedLoops b (closedLoops ty acc)
+  | .letE _ ty v b _ => closedLoops b (closedLoops v (closedLoops ty acc))
+  | .mdata _ b | .proj _ _ b => closedLoops b acc
+  | _ => acc
+
+/-- `loop_fuse` joins two loops `range lo hi a f` and `range lo hi b g` with the same bounds,
+found in the smallest subterm that contains both and with neither using a variable bound inside
+it, into `let w := range lo hi (a, b) (fun i p => (f i p.1, g i p.2))`, with `w.1` and `w.2` in
+their places. Exact, by `Loop.range_pair`. -/
+syntax (name := loopFuse) "loop_fuse" : conv
+
+/-- Fuses the first two loops of `e` with the same bounds that use no variable bound inside
+`e`, looking through `e`'s leading `let`s. Returns the new term and a proof of `e = e'`. -/
+partial def fuseIn (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  let loops := closedLoops e
+  let mut pair := none
+  for i in [:loops.size] do
+    for j in [i+1:loops.size] do
+      let (l₁, l₂) := (loops[i]!, loops[j]!)
+      if pair.isNone && l₁ != l₂ && l₁.getArg! 1 == l₂.getArg! 1 && l₁.getArg! 2 == l₂.getArg! 2 then
+        pair := some (l₁, l₂)
+  match pair with
+  | some (r₁, r₂) =>
+    let #[S, lo, hi, a, f] := r₁.getAppArgs | return none
+    let #[T, _, _, b, g] := r₂.getAppArgs | return none
+    let pf ← mkAppOptM ``Loop.range_pair #[S, T, lo, hi, a, b, f, g]
+    let some (_, _, W) := (← inferType pf).eq? | return none
+    let W ← Core.betaReduce W
+    let wTy ← inferType W
+    -- `e` as a function of the pair.
+    let C ← withLocalDecl `w .default wTy fun w => do
+      let w₁ ← mkAppM ``Prod.fst #[w]
+      let w₂ ← mkAppM ``Prod.snd #[w]
+      let body := e.replace fun t => if t == r₁ then some w₁ else if t == r₂ then some w₂ else none
+      mkLambdaFVars #[w] body
+    let e' := Expr.letE `w wTy W C.bindingBody! false
+    return some (e', ← mkExpectedTypeHint (← mkCongrArg C pf) (← mkEq e e'))
+  | none =>
+    -- Look under the leading `let`; the proof under it is a `let` too, equal by zeta.
+    let .letE n ty v b _ := e | return none
+    withLetDecl n ty v fun x => do
+      let some (b', pf) ← fuseIn (b.instantiate1 x) | return none
+      let e' ← mkLetFVars #[x] b' (usedLetOnly := false)
+      return some (e', ← mkExpectedTypeHint (← mkLetFVars #[x] pf (usedLetOnly := false)) (← mkEq e e'))
+
+@[tactic loopFuse]
+def evalLoopFuse : Tactic := fun _ => convPost "loop_fuse" fun e => do
+  return (← fuseIn e).map fun (e', pf) => (e', some pf)
+
+/-- `cse_lets` replaces each subterm whose value, with the `let`s in scope substituted, is that
+of a `let` in scope by that `let`'s variable, the largest subterms first; values are compared
+up to reducible unfolding. Exact, by definition. -/
+syntax (name := cseLets) "cse_lets" : conv
+
+/-- The work of `cse_lets` on `e`, with `env` the `let` variables in scope and their values with
+the earlier `let`s substituted. -/
+partial def cseIn (env : Array (Expr × Expr)) (e : Expr) : MetaM Expr := do
+  let vars := env.map (·.1)
+  let vals := env.map (·.2)
+  let full (t : Expr) : Expr := t.replaceFVars vars vals
+  let trivial (t : Expr) : Bool := t.isFVar || t.isConst || t.isLit || t.isBVar
+  let rec go (t : Expr) : MetaM Expr := do
+    if !t.hasLooseBVars && !trivial t then
+      let ft := full t
+      -- Syntactic first; then up to reducible unfolding, for implicit arguments written apart.
+      if let some (x, _) := env.reverse.find? fun (x, v) => v == ft && t != x then
+        return x
+      for (x, v) in env.reverse do
+        if v.getAppFn == ft.getAppFn && v.getAppNumArgs == ft.getAppNumArgs && t != x then
+          if ← withReducible (isDefEq v ft) then return x
+    match t with
+    | .letE n ty v b nd =>
+      let v' ← go v
+      withLetDecl n ty v' fun x => do
+        let b' ← cseIn (env.push (x, full v')) (b.instantiate1 x)
+        let r ← mkLetFVars #[x] b' (usedLetOnly := false)
+        -- Keep `have` as `have`.
+        match r with
+        | .letE n ty v b _ => return .letE n ty v b nd
+        | r => return r
+    | .lam n ty b bi =>
+      withLocalDecl n bi ty fun x => do mkLambdaFVars #[x] (← cseIn env (b.instantiate1 x))
+    | .app f a => return .app (← go f) (← go a)
+    | .mdata d b => return .mdata d (← go b)
+    | _ => return t
+  go e
+
+@[tactic cseLets]
+def evalCseLets : Tactic := fun _ => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  let lhs' ← cseIn #[] lhs
+  if lhs' == lhs then throwError "cse_lets: nothing to do"
+  Conv.changeLhs lhs'
+
+end Plato
