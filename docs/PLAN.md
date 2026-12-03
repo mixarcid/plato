@@ -120,7 +120,7 @@ Target: `lj_F σ ε pos` from [lj.lean](../examples/lj.lean), minus the gradient
 
 **Lowering**
 - [x] `lower_store`; loops whose state is a buffer in memory, or a tuple of scalars and the buffer
-- [x] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`; runtime `callWrite`
+- [x] The wrapper allocates the output, reads it back from the written buffer as `F64Array (3 * N)`; the runtime call returns written buffers
 
 **Finish**
 - [x] Rust baseline `lj_f` with the same operation order; results agree bit for bit
@@ -147,14 +147,17 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 - [x] `use_compiled` (`plato_use`): the force replaced by `lj_F.s19` through `lj_F.s19.cert`; the fused update lemma removes the last `ofReal`
 
 **Memory and lowering**
-- [ ] `reuse_buffer` for the force buffer, with a loop-invariant congruence lemma
-- [ ] Base and LLVM: a `Bool` in a loop state, a conditional, `fcmp oeq` for the guard
-- [ ] Lowering with several written buffers (`x`, `u`, forces)
-- [ ] Runtime `callWrite` for several written buffers (trusted glue: needs your approval)
+- [x] Guard fused into `lj_F`'s pair loop (`loop_fuse`, `cse_lets`); branch-free flag (`plato_flag`)
+- [x] `reuse_buffer` for the force buffer
+- [x] `fn_to_mem` for the tuple result; `nat_to_u64`
+- [x] LLVM: `i1` constants, `fcmp une`, `and i1`; an `i1` result
+- [x] `float_lets`, `bind_loops`: each nested loop in its own `let` before lowering
+- [x] Lowering with several written buffers (`x`, `u`, forces) and a tuple result
+- [x] Runtime call with read and written buffers; written parameters checked against the stores
 
 **Finish**
 - [x] Rust baseline with the same operation order
-- [ ] Results agree bit for bit; benchmark within 10% of Rust
+- [x] Results agree bit for bit; benchmark within 10% of Rust
 - [ ] `docs/TRACE_newton_forward.md` from the real stages
 
 ## Rung 4b: trajectory harness

@@ -135,7 +135,7 @@ These replace the O(N²) pair loop with work proportional to N. [lj.lean](../exa
 
 ## Lowering to LLVM
 
-The translator from Base to LLVM, `plato_lower`. It runs twice: once to emit the function, once to build the proof. Each block is checked by the kernel running the LLVM semantics on symbolic registers. Each loop header carries, as `phi`s, every value its body or continuation reads, so no block reads a register from before the last header. One lemma per construct covers the rest: [`exec_loop`](../Plato/LLVM/Exec.lean) for loops, `eval_loadF64` for loads and `storeF64_of` for stores, whose bounds come from `discharge_bounds`. A function that returns a written buffer gets its initial value as the last memory block and returns `void`; the stage reads the result back from the final memory.
+The translator from Base to LLVM, `plato_lower`. It runs twice: once to emit the function, once to build the proof. Each block is checked by the kernel running the LLVM semantics on symbolic registers. Each loop header carries, as `phi`s, every value its body or continuation reads, so no block reads a register from before the last header. One lemma per construct covers the rest: [`exec_loop`](../Plato/LLVM/Exec.lean) for loops, `eval_loadF64` for loads and `storeF64_of` for stores, whose bounds come from `discharge_bounds`. The written buffers' initial values are the last memory blocks, after the read-only inputs; an input that is also a written buffer's initial value gets no block of its own. The function returns the result's one scalar, or `void`, and the stage reads each buffer of the result back from its block of the final memory.
 
 | Name | What it does | Status | Kind | Rung |
 |---|---|---|---|---|
@@ -143,7 +143,8 @@ The translator from Base to LLVM, `plato_lower`. It runs twice: once to emit the
 | `lower_if` | a conditional becomes a branch and a merge point | exact | translator | 2 |
 | [`lower_loop`](../Plato/LLVM/Lower.lean) | a `Loop.rangeU64`, in tail position or bound by a `let`, becomes a header, body and exit, and the code after it continues in the exit; the header's `phi`s carry the counter, each scalar component of the state and every value the body or the code after reads. A state component that is the written buffer stays in memory: the memory at the header holds it, and the invariant is that it keeps its size (`rangeU64_inv`, `size_store`) | exact | translator | 2, 3 |
 | [`lower_load`](../Plato/LLVM/Lower.lean) | `b.load F64 a` becomes `getelementptr` on `b`'s pointer argument and `load double`; `b` is a memory block of its own, and the address is proven inside it | exact | translator | 2 |
-| [`lower_store`](../Plato/LLVM/Lower.lean) | `b.store a x` on the written buffer's current value becomes `getelementptr` and `store double`; the address is proven inside the buffer from its size | exact | translator | 3 |
+| [`lower_store`](../Plato/LLVM/Lower.lean) | `b.store a x` on a written buffer's current value becomes `getelementptr` and `store double`; the address is proven inside the buffer from its size | exact | translator | 3 |
+| [`lower_bool`](../Plato/LLVM/Lower.lean) | `true`, `false`, `a && b` and `Flt.une a b` become `i1` constants, `and i1` and `fcmp une double`; a `Bool` may be a loop state component and the result | exact | translator | 4a |
 | `lower_call` | a call to another Base function becomes an LLVM `call` | exact | translator | 3 |
 | `lower_extern` | a POSIX-level operation on the `World` becomes a call to the external function | exact | translator | 4 |
 
@@ -165,7 +166,7 @@ The PDB and DCD encoders are ordinary Plato code, compiled with the groups above
 | 1 | `lj_pair_U` | structure of definitions, real-number algebra, floats, `vec_to_scalars`, `lower_op` |
 | 2 | `lj_U` | adds sums and loops, data in memory, `nat_to_u64`, and loops and memory in lowering |
 | 3 | forces | adds calculus, writing arrays, `promote_slots`, `lower_store` |
-| 4a | trajectory | adds limits and time stepping, `use_compiled`, `reuse_buffer` |
+| 4a | trajectory | adds limits and time stepping, `use_compiled`, `plato_flag`, `loop_fuse`, `reuse_buffer`, `bind_loops`, `lower_bool` |
 | 4b | trajectory harness | adds input and output, `lower_extern` |
 | 5 | fast CPU | adds algorithms for short-range forces, `filter_superset`, `real_to_int_floor` |
 
