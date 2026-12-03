@@ -24,6 +24,7 @@ inductive Operand
   | arg (n : Nat)
   | cF64 (bits : UInt64)
   | cI64 (v : UInt64)
+  | cI1 (b : Bool)
   deriving Inhabited, DecidableEq, Repr, Lean.ToExpr
 
 /-- A binary float operation. -/
@@ -50,6 +51,10 @@ inductive Inst
   | ibin (op : IOp) (a b : Operand)
   /-- `icmp ult` on `i64`: unsigned less-than, an `i1`. -/
   | icmpUlt (a b : Operand)
+  /-- `fcmp une` on two floats of type `ty`: unordered or not equal, an `i1`. -/
+  | fcmpUne (ty : Ty) (a b : Operand)
+  /-- `and i1`. -/
+  | and1 (a b : Operand)
   /-- `getelementptr i8, ptr base, i64 idx`, without `inbounds`: the pointer moved by `idx` bytes. -/
   | gep (base idx : Operand)
   /-- `load double, ptr p`. -/

@@ -50,6 +50,7 @@ def Operand.eval (args : List Val) (regs : Regs) : Operand → Option Val
   | .arg n => args[n]?
   | .cF64 b => some (.f64 (F64.ofUInt64 b))
   | .cI64 v => some (.i64 v)
+  | .cI1 b => some (.i1 b)
 
 /-- A binary float operation on a float format. Written with the arithmetic notation so it is
 syntactically the operation in a Base term. -/
@@ -97,6 +98,15 @@ def Inst.eval (mem : Mem) (args : List Val) (regs : Regs) : Inst → Option Val
   | .icmpUlt a b =>
     match a.eval args regs, b.eval args regs with
     | some (.i64 x), some (.i64 y) => some (.i1 (decide (x < y)))
+    | _, _ => none
+  | .fcmpUne .f64 a b =>
+    match a.eval args regs, b.eval args regs with
+    | some (.f64 x), some (.f64 y) => some (.i1 (Flt.une x y))
+    | _, _ => none
+  | .fcmpUne _ _ _ => none
+  | .and1 a b =>
+    match a.eval args regs, b.eval args regs with
+    | some (.i1 x), some (.i1 y) => some (.i1 (x && y))
     | _, _ => none
   | .gep p i =>
     match p.eval args regs, i.eval args regs with

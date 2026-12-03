@@ -26,6 +26,7 @@ def Operand.print : Operand → String
   | .arg n => s!"%a{n}"
   | .cF64 b => "0x" ++ (hexDigits b.toNat 16).toUpper
   | .cI64 v => toString v.toNat
+  | .cI1 b => if b then "true" else "false"
 
 /-- The LLVM opcode of a float operation. -/
 def FOp.print : FOp → String
@@ -45,6 +46,8 @@ def Inst.print : Inst → String
   | .fneg ty a => s!"fneg {ty.print} {a.print}"
   | .ibin op a b => s!"{op.print} i64 {a.print}, {b.print}"
   | .icmpUlt a b => s!"icmp ult i64 {a.print}, {b.print}"
+  | .fcmpUne ty a b => s!"fcmp une {ty.print} {a.print}, {b.print}"
+  | .and1 a b => s!"and i1 {a.print}, {b.print}"
   | .gep p i => s!"getelementptr i8, ptr {p.print}, i64 {i.print}"
   | .loadF64 p => s!"load double, ptr {p.print}, align 1"
   | .storeF64 v p => s!"store double {v.print}, ptr {p.print}, align 1"
@@ -82,7 +85,7 @@ def Func.entryName (f : Func) : String := f.name ++ "_entry"
 /-- The entry point `void NAME_entry(ptr %args, ptr %ret, ptr %bufs)`, the one calling convention
 of Plato's JIT runtime: it reads each scalar argument's bits from `args`, in order, and each
 pointer argument from `bufs`, in order, calls the function, and writes the result's bits, if any,
-to `ret`. -/
+to `ret`; an `i1` result is zero-extended to 64 bits. -/
 def Func.printEntry (f : Func) : String :=
   let (loads, _, _) := f.params.zipIdx.foldl (init := ("", 0, 0)) fun (acc, ns, nb) (t, i) =>
     if t == .ptr then
@@ -91,6 +94,7 @@ def Func.printEntry (f : Func) : String :=
       (acc ++ s!"  %p{i} = getelementptr i64, ptr %args, i64 {ns}\n  %a{i} = load {t.print}, ptr %p{i}\n", ns + 1, nb)
   let args := ", ".intercalate <| f.params.zipIdx.map fun (t, i) => s!"{t.print} %a{i}"
   let callRet := match f.retTy with
+    | some .i1 => s!"  %r = call i1 @{f.name}({args})\n  %z = zext i1 %r to i64\n  store i64 %z, ptr %ret\n"
     | some t => s!"  %r = call {t.print} @{f.name}({args})\n  store {t.print} %r, ptr %ret\n"
     | none => s!"  call void @{f.name}({args})\n"
   s!"define void @{f.entryName}(ptr %args, ptr %ret, ptr %bufs) \{\n" ++ loads ++ callRet ++ "  ret void\n}\n"
