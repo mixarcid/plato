@@ -425,6 +425,16 @@ def F64.ofUInt64 (u : UInt64) : F64 := ⟨u.toBitVec⟩
 /-- The bits of an `F64` as a `UInt64`. -/
 def F64.toUInt64 (x : F64) : UInt64 := ⟨x.bits⟩
 
+/-- An `F32` from its bits as a `UInt32`. -/
+def F32.ofUInt32 (u : UInt32) : F32 := ⟨u.toBitVec⟩
+
+/-- The bits of an `F32` as a `UInt32`. -/
+def F32.toUInt32 (x : F32) : UInt32 := ⟨x.bits⟩
+
+/-- An `F64` rounded to binary32, LLVM's `fptrunc`: its real value rounded to the nearest finite
+`F32`, ties to even. -/
+noncomputable def F32.ofF64 (x : F64) : F32 := Flt.ofReal x.toReal
+
 /-- Lean's `Float` with the same bits; used only at the native boundary. -/
 def F64.toFloat (x : F64) : Float := Float.ofBits x.toUInt64
 

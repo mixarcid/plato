@@ -165,7 +165,7 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 DCD output through the `World` model, compiled down to POSIX calls. Design in [SPEC](SPEC.md#trajectory-harness). Within 10% of a Rust baseline, and the files agree byte for byte.
 
 **Before approval**
-- [ ] `Storable F32`, `Storable UInt32`; `F32.ofF64 = ofReal ∘ toReal`
+- [x] `Storable F32`, `Storable UInt32`; `F32.ofF64 = ofReal ∘ toReal`
 - [ ] `dcd` in plain Lean with its exact header; Rust baseline; byte comparison through `IO.FS.writeBinFile`
 - [ ] `iterate_frames`; the frames loop with the guard flag, through to Base
 

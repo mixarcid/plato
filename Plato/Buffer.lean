@@ -214,6 +214,58 @@ theorem u64Bytes_u64OfBytes (v : Vector UInt8 8) : u64Bytes (u64OfBytes v) = v :
       List.getElem_cons_succ, UInt8.toNat_ofNat']
     omega
 
+/-- The four bytes of a `UInt32`, least significant first. -/
+def u32Bytes (u : UInt32) : Vector UInt8 4 :=
+  #v[UInt8.ofNat u.toNat, UInt8.ofNat (u.toNat / 256), UInt8.ofNat (u.toNat / 65536),
+    UInt8.ofNat (u.toNat / 16777216)]
+
+/-- The `UInt32` of four bytes, least significant first. -/
+def u32OfBytes (v : Vector UInt8 4) : UInt32 :=
+  UInt32.ofNat (v[0].toNat + 256 * v[1].toNat + 65536 * v[2].toNat + 16777216 * v[3].toNat)
+
+/-- Decoding the bytes of a `UInt32` gives it back. -/
+theorem u32OfBytes_u32Bytes (u : UInt32) : u32OfBytes (u32Bytes u) = u := by
+  apply UInt32.toNat_inj.mp
+  have := u.toNat_lt
+  simp only [u32OfBytes, u32Bytes, UInt32.toNat_ofNat', UInt8.toNat_ofNat', Vector.getElem_mk,
+    List.getElem_toArray, List.getElem_cons_zero, List.getElem_cons_succ]
+  omega
+
+/-- Four bytes are the bytes of their `UInt32`. -/
+theorem u32Bytes_u32OfBytes (v : Vector UInt8 4) : u32Bytes (u32OfBytes v) = v := by
+  have h0 := v[0].toNat_lt; have h1 := v[1].toNat_lt; have h2 := v[2].toNat_lt
+  have h3 := v[3].toNat_lt
+  have hs : (u32OfBytes v).toNat = v[0].toNat + 256 * v[1].toNat + 65536 * v[2].toNat +
+      16777216 * v[3].toNat := by
+    simp only [u32OfBytes, UInt32.toNat_ofNat']
+    exact Nat.mod_eq_of_lt (by omega)
+  ext i hi
+  match i, hi with
+  | 0, _ | 1, _ | 2, _ | 3, _ =>
+    simp only [u32Bytes, hs, Vector.getElem_mk, List.getElem_toArray, List.getElem_cons_zero,
+      List.getElem_cons_succ, UInt8.toNat_ofNat']
+    omega
+
+/-- `UInt32`, stored little-endian. -/
+instance : Storable UInt32 where
+  size := 4
+  encode := u32Bytes
+  decode := u32OfBytes
+  decode_encode := u32OfBytes_u32Bytes
+  encode_decode := u32Bytes_u32OfBytes
+
+/-- `F32`, stored as the little-endian bytes of its bits. -/
+instance : Storable F32 where
+  size := 4
+  encode x := u32Bytes x.toUInt32
+  decode v := F32.ofUInt32 (u32OfBytes v)
+  decode_encode x := by simp only [u32OfBytes_u32Bytes]; rfl
+  encode_decode v := u32Bytes_u32OfBytes v
+
+@[simp] theorem size_u32 : Storable.size UInt32 = 4 := rfl
+
+@[simp] theorem size_f32 : Storable.size F32 = 4 := rfl
+
 /-- `UInt64`, stored little-endian. -/
 instance : Storable UInt64 where
   size := 8
