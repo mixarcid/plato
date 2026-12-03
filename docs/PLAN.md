@@ -162,4 +162,20 @@ Target: `newton_forward (lj_U σ ε) pos vel (n * dt)` from [lj.lean](../example
 
 ## Rung 4b: trajectory harness
 
-PDB and DCD output through the `World` model ([SPEC](SPEC.md#input-and-output)). Designed after 4a; the POSIX-level external functions are an addition to the trusted base and need your approval.
+DCD output through the `World` model, compiled down to POSIX calls. Design in [SPEC](SPEC.md#trajectory-harness). Within 10% of a Rust baseline, and the files agree byte for byte.
+
+**Before approval**
+- [ ] `Storable F32`, `Storable UInt32`; `F32.ofF64 = ofReal ∘ toReal`
+- [ ] `dcd` in plain Lean with its exact header; Rust baseline; byte comparison through `IO.FS.writeBinFile`
+- [ ] `iterate_frames`; the frames loop with the guard flag, through to Base
+
+**Needs your approval (trusted base)**
+- [ ] LLVM: `i32`, `fptrunc`, `trunc`, `store float`, `store i32`, `icmp eq`/`slt`, `call`, `unreachable`
+- [ ] `World` in `State` and `Result`; `ww` in `exec_loop`
+- [ ] Externals `open`, `write`, `close` with checks; `writeBinFile` from them; `stream_writes`
+- [ ] `plato_native` for IO stages (`IO Bool`) and its trust-report entry
+
+**Finish**
+- [ ] Benchmark within 10% of Rust; files agree byte for byte
+- [ ] `docs/TRACE_harness.md` from the real stages
+- [ ] PDB output (decimal formatting), a later step
