@@ -25,20 +25,49 @@ def convPost (name : String) (post : Expr → MetaM (Option (Expr × Option Expr
   if r.expr == lhs then throwError "{name}: nothing to do"
   Conv.updateLhs r.expr (← r.getProof)
 
-/-- `float_lets` moves a `let` out of either component of a pair:
-`(let x := v; a, b)` becomes `let x := v; (a, b)`. Exact, by definition. -/
+/-- `float_lets` moves a `let` out of either component of a pair, out of a projection and out of
+another `let`'s value: `(let x := v; a, b)` becomes `let x := v; (a, b)`, `(let x := v; a).1`
+becomes `let x := v; a.1`, and `let y := (let x := v; a); b` becomes `let x := v; let y := a; b`.
+Exact, by definition. -/
 syntax (name := floatLets) "float_lets" : conv
 
+/-- One step of `float_lets` at the root of `e`, if one applies. -/
+def floatLetStep (e : Expr) : Option Expr :=
+  if let .letE m tm (.letE n ty v a nd') b nd := e then
+    some (.letE n ty v (.letE m (tm.liftLooseBVars 0 1) a (b.liftLooseBVars 1 1) nd) nd')
+  else if e.isAppOfArity ``Prod.fst 3 || e.isAppOfArity ``Prod.snd 3 then
+    match e.appArg! with
+    | .letE n ty v a nd => some (.letE n ty v (mkApp (e.appFn!.liftLooseBVars 0 1) a) nd)
+    | _ => none
+  else if e.isAppOfArity ``Prod.mk 4 then
+    let args := e.getAppArgs
+    let (α, β, a, b) := (args[0]!, args[1]!, args[2]!, args[3]!)
+    match a, b with
+    | .letE n ty v body nd, _ =>
+      some (.letE n ty v (mkAppN e.getAppFn #[α, β, body, b.liftLooseBVars 0 1]) nd)
+    | _, .letE n ty v body nd =>
+      some (.letE n ty v (mkAppN e.getAppFn #[α, β, a.liftLooseBVars 0 1, body]) nd)
+    | _, _ => none
+  else none
+
+/-- `float_lets` everywhere in `e`, innermost first, until no step applies. -/
+partial def floatLetsIn (e : Expr) : Expr :=
+  let e := match e with
+    | .app f a => .app (floatLetsIn f) (floatLetsIn a)
+    | .lam n t b bi => .lam n t (floatLetsIn b) bi
+    | .letE n t v b nd => .letE n t (floatLetsIn v) (floatLetsIn b) nd
+    | .mdata d b => .mdata d (floatLetsIn b)
+    | e => e
+  match floatLetStep e with
+  | some e' => floatLetsIn e'
+  | none => e
+
 @[tactic floatLets]
-def evalFloatLets : Tactic := fun _ => convPost "float_lets" fun e => do
-  let_expr Prod.mk α β a b := e | return none
-  if let .letE n ty v body nd := a then
-    let b' := b.liftLooseBVars 0 1
-    return some (.letE n ty v (mkAppN (e.getAppFn) #[α, β, body, b']) nd, none)
-  if let .letE n ty v body nd := b then
-    let a' := a.liftLooseBVars 0 1
-    return some (.letE n ty v (mkAppN (e.getAppFn) #[α, β, a', body]) nd, none)
-  return none
+def evalFloatLets : Tactic := fun _ => do
+  let lhs ← instantiateMVars (← Conv.getLhs)
+  let lhs' := floatLetsIn lhs
+  if lhs' == lhs then throwError "float_lets: nothing to do"
+  Conv.changeLhs lhs'
 
 /-- The loops `Loop.range lo hi a f` in `t` that use no variable bound inside `t`, in pre-order,
 without entering a loop already collected. -/

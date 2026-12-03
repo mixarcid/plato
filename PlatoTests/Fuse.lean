@@ -20,6 +20,14 @@ plato_stage floatTest.s1 := floatTest.s0 by float_lets
 /-- The `let` leaves the pair. -/
 example : floatTest.s1 = fun x => let y := x + 1; (y * y, x) := rfl
 
+plato_start floatTest2.s0 := fun (x : ℕ) =>
+  ((let m := (let y := x + 1; (y, y * x)).1; m + 1), x)
+
+plato_stage floatTest2.s1 := floatTest2.s0 by float_lets
+
+/-- The `let` leaves the projection and then the outer `let`'s value. -/
+example : floatTest2.s1 = fun x => let y := x + 1; let m := (y, y * x).1; (m + 1, x) := rfl
+
 plato_start cseTest.s0 := fun (x : ℕ) => ((let y := x + 1; (x + 1) * y), x)
 
 plato_stage cseTest.s1 := cseTest.s0 by cse_lets
@@ -41,6 +49,9 @@ open Lean Meta in
 run_meta do
   let f ← getConstInfoDefn ``floatTest.s1
   unless f.value.bindingBody!.isLet do throwError "float_lets did not move the let"
+  let f2 ← getConstInfoDefn ``floatTest2.s1
+  unless f2.value.bindingBody!.letValue!.isAppOf ``HAdd.hAdd do
+    throwError "float_lets did not move the let out of the projection"
   let c ← getConstInfoDefn ``cseTest.s1
   let adds := countAdds c.value
   unless adds == 1 do throwError "cse_lets left {adds} additions"
