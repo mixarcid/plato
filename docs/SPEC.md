@@ -208,10 +208,11 @@ def Loop.rangeU64 (lo hi : UInt64) (init : S) (body : UInt64 → S → S) : S
 **The LLVM side.** An LLVM function is a list of basic blocks. Each block is a list of SSA instructions, each defining a register, followed by a terminator. Operands are registers, function arguments, or constants (a float constant is its bit pattern, a `UInt64`). Registers live in a function `Nat → Option Val`. Values are `i1`, `i64` (a `UInt64`), `ptr` (a memory block and a byte offset into it), `f32` and `f64`. The memory is a list of byte arrays, `Mem := List ByteArray`, one per block, and is part of the interpreter state; the function's buffer arguments are the blocks `0, 1, …`. A list, so a store into a list of symbolic buffers reduces by `rfl`. A block starts with its `phi`s, which all read the registers as they were on entry and choose by the block the state came from. Instructions: the float operations, wrapping `add` and `mul` on `i64` (no `nsw`/`nuw` flags), `icmp ult`, `getelementptr i8` without `inbounds`, which moves a pointer's offset, and `load` and `store` of a value type, which decode or encode the type's bytes with its `Storable` instance and get stuck unless all of them are inside the pointer's block. Only the primitive value types are loaded and stored; a compound `Storable` type is accessed as several primitive accesses, so a user-defined instance never becomes trusted. Terminators: `br`, conditional `br`, `ret`, and `ret void`. The semantics is an interpreter, structural on a budget of blocks, that gets stuck (`none`) on undefined behavior:
 
 ```lean
-def LLVM.step   : Func → List Val → State → Option (State ⊕ Option Val)  -- one whole block
-def LLVM.runFor : Func → List Val → ℕ → State → Option (Option Val × Mem)  -- structural on fuel
-def LLVM.call   : Func → Mem → List Val → ℕ → Option (Option Val × Mem)
-def LLVM.run    : Func → Mem → List Val → Option (Option Val × Mem)  -- result and final memory
+abbrev LLVM.Result := Option Val × Mem  -- the returned value, if any, and the final memory
+def LLVM.step   : Func → List Val → State → Option (State ⊕ Result)  -- one whole block
+def LLVM.runFor : Func → List Val → ℕ → State → Option Result  -- structural on fuel
+def LLVM.call   : Func → Mem → List Val → ℕ → Option Result
+def LLVM.run    : Func → Mem → List Val → Option Result  -- for some budget
 ```
 
 `run` is deterministic because more fuel never changes a result. A float instruction's result is the model's operation, written `x + y` so it is syntactically the operation in the Base term, so the kernel can run the interpreter on symbolic values and leave the float operations as unevaluated applications. Likewise a stored buffer is `b.store off x` on the Base side and in the interpreter's memory.
