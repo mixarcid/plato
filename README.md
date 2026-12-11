@@ -1,9 +1,11 @@
 # Plato
 
+*NB:* this is rough proof-of-concept that was coded in a pretty vibular manner. I'm currently in the process of rethinking the overall architecture for something that could actually scale up to production HPC workflows.
+
 Plato turns a simple Lean function, or only its specification, into fast native code through a library of small, proven transformations. Loosely inspired by [Rupicola](https://adam.chlipala.net/papers/RupicolaPLDI22/RupicolaPLDI22.pdf).
 
 - The program stays an ordinary Lean term at every stage (a shallow embedding). Each transformation returns a new term and a proof that it equals the old one.
-- At the bottom is Base, a tiny subset of Lean (machine scalars, one byte-array memory, special loop functions), which is translated to LLVM with a proof against a Lean semantics of LLVM.
+- At the bottom is a tiny subset of Lean (machine scalars, one byte-array memory, special loop functions), which is translated to LLVM with a proof against a Lean semantics of LLVM.
 - The only unproven steps are named approximations, such as rounding reals to Float64, recorded in a certificate.
 - Plato is not a universal compiler. The library grows only as far as the molecular dynamics example in [examples/lj.lean](examples/lj.lean) needs, first to CPU code as fast as hand-written Rust, then to GPU code.
 
